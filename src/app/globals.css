@@ -1,0 +1,58 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-heading: "Cormorant Garamond", Georgia, serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+
+  --color-primary: #1A2744;
+  --color-primary-light: #2D3A5A;
+  --color-secondary: #C5A25D;
+  --color-secondary-light: #D4AF37;
+  --color-accent: #111827;
+  --color-cream: #F9F6F0;
+  --color-cream-dark: #EAE0D0;
+}
+
+body {
+  font-family: var(--font-sans);
+  background-color: #ffffff;
+  color: #1e293b;
+  overflow-x: hidden;
+  scroll-behavior: smooth;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  -webkit-tap-highlight-color: transparent;
+}
+
+h1, h2, h3, h4, h5, h6 {
+  font-family: var(--font-heading);
+  letter-spacing: -0.02em;
+  line-height: 1.2;
+}
+
+*:focus-visible {
+  outline: 2px solid var(--color-secondary);
+  outline-offset: 2px;
+}
+
+button, a, [role="button"] {
+  touch-action: manipulation;
+}
+
+::-webkit-scrollbar { width: 6px; height: 6px; }
+::-webkit-scrollbar-track { background: #f1f1f1; }
+::-webkit-scrollbar-thumb { background: #c1c1c1; border-radius: 3px; }
+::-webkit-scrollbar-thumb:hover { background: #a8a8a8; }
+
+.animate-pulse-subtle { animation: pulse-subtle 2s cubic-bezier(0.4,0,0.6,1) infinite; }
+@keyframes pulse-subtle { 0%,100% { transform: scale(1); opacity:1; } 50% { transform: scale(1.05); opacity:0.95; } }
+
+@keyframes infinite-scroll { from { transform: translateX(0); } to { transform: translateX(-50%); } }
+.animate-infinite-scroll { display: flex; width: max-content; animation: infinite-scroll 35s linear infinite; }
+.animate-infinite-scroll:hover { animation-play-state: paused; }
+
+@keyframes infinite-scroll-slow { from { transform: translateX(0); } to { transform: translateX(-50%); } }
+.animate-infinite-scroll-slow { display: flex; width: max-content; animation: infinite-scroll-slow 50s linear infinite; }
+.animate-infinite-scroll-slow:hover { animation-play-state: paused; }
