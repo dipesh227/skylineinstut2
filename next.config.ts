@@ -1,6 +1,9 @@
-import type { NextConfig } from "next";
+﻿import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
+  experimental: {
+    turbopackPluginRuntimeStrategy: 'workerThreads',
+  },
   output: "standalone",
   images: {
     remotePatterns: [
