@@ -155,6 +155,7 @@ function getBatchYear(rollNumber?: string): string {
 function groupResults(student: Student): ExamGroup[] {
   const results = student.results_records || [];
   const grouped: Record<string, ResultRow[]> = {};
+
   results.forEach((result) => {
     const exam = String(result.exam_name || "FINAL ASSESSMENT");
     if (!grouped[exam]) grouped[exam] = [];
@@ -164,6 +165,29 @@ function groupResults(student: Student): ExamGroup[] {
       max: Math.max(0, safeNumber(result.max_marks)),
     });
   });
+
+  // The current MySQL schema stores a single overall assessment summary
+  // separately from detailed subject-wise student_results rows.
+  if (Object.keys(grouped).length === 0) {
+    const summary = student.final_assessment_summary;
+    const obtained = summary?.total_obtained;
+    const maximum = summary?.total_max;
+
+    if (
+      obtained !== null && obtained !== undefined &&
+      maximum !== null && maximum !== undefined &&
+      Number.isFinite(Number(obtained)) &&
+      Number.isFinite(Number(maximum)) &&
+      Number(maximum) > 0
+    ) {
+      grouped["FINAL ASSESSMENT SUMMARY"] = [{
+        subject: "OVERALL ASSESSMENT",
+        obt: Math.max(0, safeNumber(obtained)),
+        max: Math.max(0, safeNumber(maximum)),
+      }];
+    }
+  }
+
   return Object.entries(grouped).map(([exam, subjects]) => ({
     exam,
     subjects,
