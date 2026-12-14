@@ -20,45 +20,45 @@ class ClientQueryBuilder {
 
   constructor(table: string) { this.table = table; }
 
-  select(_columns = "*") { return this; }
-  insert(data: any) { this.action = "insert"; this.payload = data; return this; }
-  update(data: any) { this.action = "update"; this.payload = data; return this; }
-  delete() { this.action = "delete"; return this; }
-  upsert(data: any, _options?: any) { this.action = "upsert"; this.payload = data; return this; }
+  select(_c = "*")              { return this; }
+  insert(d: any)                { this.action = "insert"; this.payload = d; return this; }
+  update(d: any)                { this.action = "update"; this.payload = d; return this; }
+  delete()                      { this.action = "delete"; return this; }
+  upsert(d: any, _o?: any)      { this.action = "upsert"; this.payload = d; return this; }
 
-  eq(col: string, val: unknown)  { this.filters.push({ col, op: "=", val }); return this; }
-  neq(col: string, val: unknown) { this.filters.push({ col, op: "!=", val }); return this; }
-  gt(col: string, val: unknown)  { this.filters.push({ col, op: ">", val }); return this; }
-  gte(col: string, val: unknown) { this.filters.push({ col, op: ">=", val }); return this; }
-  lt(col: string, val: unknown)  { this.filters.push({ col, op: "<", val }); return this; }
-  lte(col: string, val: unknown) { this.filters.push({ col, op: "<=", val }); return this; }
-  like(col: string, pattern: string)  { this.filters.push({ col, op: "LIKE", val: pattern }); return this; }
-  ilike(col: string, pattern: string) { this.filters.push({ col, op: "LIKE", val: pattern }); return this; }
-  not(col: string, op: string, val: unknown) {
-    if (op === "eq") this.filters.push({ col, op: "!=", val });
+  eq(c: string, v: unknown)   { this.filters.push({ col: c, op: "=", val: v }); return this; }
+  neq(c: string, v: unknown)  { this.filters.push({ col: c, op: "!=", val: v }); return this; }
+  gt(c: string, v: unknown)   { this.filters.push({ col: c, op: ">", val: v }); return this; }
+  gte(c: string, v: unknown)  { this.filters.push({ col: c, op: ">=", val: v }); return this; }
+  lt(c: string, v: unknown)   { this.filters.push({ col: c, op: "<", val: v }); return this; }
+  lte(c: string, v: unknown)  { this.filters.push({ col: c, op: "<=", val: v }); return this; }
+  like(c: string, p: string)  { this.filters.push({ col: c, op: "LIKE", val: p }); return this; }
+  ilike(c: string, p: string) { this.filters.push({ col: c, op: "LIKE", val: p }); return this; }
+  not(c: string, op: string, v: unknown) {
+    if (op === "eq") this.filters.push({ col: c, op: "!=", val: v });
     return this;
   }
-  is(col: string, val: null | boolean) {
-    if (val === null) this.filters.push({ col, op: "IS", val: null });
-    else this.filters.push({ col, op: "=", val: val ? 1 : 0 });
+  is(c: string, v: null | boolean) {
+    if (v === null) this.filters.push({ col: c, op: "IS", val: null });
+    else this.filters.push({ col: c, op: "=", val: v ? 1 : 0 });
     return this;
   }
-  in(col: string, vals: unknown[]) { this.filters.push({ col, op: "IN", val: vals }); return this; }
-  or(_expr: string) { /* client-side: no-op, server handles */ return this; }
-  filter(col: string, op: string, val: unknown) {
+  in(c: string, vals: unknown[]) { this.filters.push({ col: c, op: "IN", val: vals }); return this; }
+  or(_e: string)                 { return this; }
+  filter(c: string, op: string, v: unknown) {
     const map: Record<string, string> = { eq: "=", neq: "!=", gt: ">", gte: ">=", lt: "<", lte: "<=" };
-    if (map[op]) this.filters.push({ col, op: map[op], val });
+    if (map[op]) this.filters.push({ col: c, op: map[op], val: v });
     return this;
   }
 
-  order(col: string, opts?: { ascending?: boolean }) {
-    this.orderBy.push({ col, dir: opts?.ascending === false ? "desc" : "asc" });
+  order(c: string, o?: { ascending?: boolean }) {
+    this.orderBy.push({ col: c, dir: o?.ascending === false ? "desc" : "asc" });
     return this;
   }
-  limit(n: number) { this.limitN = n; return this; }
-  range(from: number, to: number) { this.limitN = to - from + 1; return this; }
-  single() { this.singleMode = "single"; return this; }
-  maybeSingle() { this.singleMode = "maybeSingle"; return this; }
+  limit(n: number)      { this.limitN = n; return this; }
+  range(f: number, t: number) { this.limitN = t - f + 1; return this; }
+  single()              { this.singleMode = "single"; return this; }
+  maybeSingle()         { this.singleMode = "maybeSingle"; return this; }
 
   private applySingle(rows: any[]): Result {
     if (this.singleMode === "single") {
@@ -66,26 +66,24 @@ class ClientQueryBuilder {
       return { data: rows[0], error: null };
     }
     if (this.singleMode === "maybeSingle") {
-      if (rows.length === 0) return { data: null, error: null };
-      return { data: rows[0], error: null };
+      return { data: rows[0] ?? null, error: null };
     }
     return { data: rows, error: null };
   }
 
   private async exec(): Promise<Result> {
     try {
-      const basePath = `/api/db/${this.table}`;
+      const base = `/api/db/${this.table}`;
 
       if (this.action === "select") {
-        const params = new URLSearchParams();
+        const p = new URLSearchParams();
         for (const f of this.filters) {
-          if (f.op === "=") params.append(f.col, String(f.val));
-          else if (f.op === "LIKE") params.append(f.col, String(f.val));
+          if (f.op === "=")      p.append(f.col, String(f.val));
+          else if (f.op === "LIKE") p.append(f.col, String(f.val));
         }
-        if (this.orderBy.length) params.append("_order", `${this.orderBy[0].col}:${this.orderBy[0].dir}`);
-        if (this.limitN !== null) params.append("_limit", String(this.limitN));
-
-        const res = await apiFetch(`${basePath}?${params}`, { cache: "no-store" });
+        if (this.orderBy.length) p.append("_order", `${this.orderBy[0].col}:${this.orderBy[0].dir}`);
+        if (this.limitN !== null) p.append("_limit", String(this.limitN));
+        const res = await apiFetch(`${base}?${p}`, { cache: "no-store" });
         const json = await res.json();
         if (!res.ok) return { data: null, error: json };
         return this.applySingle(json.data ?? []);
@@ -93,7 +91,7 @@ class ClientQueryBuilder {
 
       if (this.action === "insert" || this.action === "upsert") {
         const row = Array.isArray(this.payload) ? this.payload[0] : this.payload;
-        const res = await apiFetch(basePath, {
+        const res = await apiFetch(base, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(row),
@@ -104,10 +102,9 @@ class ClientQueryBuilder {
       }
 
       if (this.action === "update") {
-        const idF = this.filters.find((f) => f.col === "id" && f.op === "=")
-                 || this.filters.find((f) => f.col === "key" && f.op === "=");
+        const idF = this.filters.find(f => (f.col === "id" || f.col === "key") && f.op === "=");
         if (!idF) return { data: null, error: { message: "Update needs .eq('id', ...)" } };
-        const res = await apiFetch(`${basePath}/${idF.val}`, {
+        const res = await apiFetch(`${base}/${idF.val}`, {
           method: "PUT",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(this.payload),
@@ -118,9 +115,9 @@ class ClientQueryBuilder {
       }
 
       if (this.action === "delete") {
-        const idF = this.filters.find((f) => f.col === "id" && f.op === "=");
+        const idF = this.filters.find(f => f.col === "id" && f.op === "=");
         if (!idF) return { data: null, error: { message: "Delete needs .eq('id', ...)" } };
-        const res = await apiFetch(`${basePath}/${idF.val}`, { method: "DELETE" });
+        const res = await apiFetch(`${base}/${idF.val}`, { method: "DELETE" });
         const json = await res.json();
         if (!res.ok) return { data: null, error: json };
         return { data: null, error: null };
@@ -132,9 +129,7 @@ class ClientQueryBuilder {
     }
   }
 
-  then(onfulfilled?: any, onrejected?: any): Promise<any> {
-    return this.exec().then(onfulfilled, onrejected);
-  }
+  then(f?: any, r?: any): Promise<any> { return this.exec().then(f, r); }
 }
 
 const noopAuth = {
@@ -146,12 +141,12 @@ const noopAuth = {
 
 export function createClient() {
   return {
-    from: (table: string) => new ClientQueryBuilder(table),
+    from: (t: string) => new ClientQueryBuilder(t),
     auth: noopAuth,
     storage: {
-      from: (_bucket: string) => ({
+      from: (_b: string) => ({
         upload: async () => ({ data: null, error: { message: "Storage removed" } }),
-        getPublicUrl: (path: string) => ({ data: { publicUrl: `/uploads/${path}` } }),
+        getPublicUrl: (p: string) => ({ data: { publicUrl: `/uploads/${p}` } }),
       }),
     },
   };

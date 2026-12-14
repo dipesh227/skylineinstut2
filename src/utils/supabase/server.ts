@@ -10,102 +10,93 @@ class ServerQueryBuilder {
   private columns = "*";
   private filters: Filter[] = [];
   private rawWhere: string[] = [];
-  private rawWhereParams: unknown[] = [];
+  private rawWhereParams: any[] = [];
   private orderBy: Array<{ col: string; dir: "asc" | "desc" }> = [];
   private limitN: number | null = null;
   private offsetN: number | null = null;
   private payload: any = null;
   private singleMode: "none" | "single" | "maybeSingle" = "none";
-  private returning: string | null = null;
 
   constructor(table: string) { this.table = table; }
 
   select(columns = "*") {
     if (this.action === "select") this.columns = columns;
-    else this.returning = columns;
     return this;
   }
-  insert(data: any) { this.action = "insert"; this.payload = data; return this; }
-  update(data: any) { this.action = "update"; this.payload = data; return this; }
-  delete() { this.action = "delete"; return this; }
-  upsert(data: any, _options?: any) { this.action = "upsert"; this.payload = data; return this; }
+  insert(data: any)         { this.action = "insert"; this.payload = data; return this; }
+  update(data: any)         { this.action = "update"; this.payload = data; return this; }
+  delete()                  { this.action = "delete"; return this; }
+  upsert(data: any, _o?: any) { this.action = "upsert"; this.payload = data; return this; }
 
-  eq(col: string, val: unknown)  { this.filters.push({ col, op: "=", val }); return this; }
-  neq(col: string, val: unknown) { this.filters.push({ col, op: "!=", val }); return this; }
-  gt(col: string, val: unknown)  { this.filters.push({ col, op: ">", val }); return this; }
-  gte(col: string, val: unknown) { this.filters.push({ col, op: ">=", val }); return this; }
-  lt(col: string, val: unknown)  { this.filters.push({ col, op: "<", val }); return this; }
-  lte(col: string, val: unknown) { this.filters.push({ col, op: "<=", val }); return this; }
-  like(col: string, pattern: string)   { this.filters.push({ col, op: "LIKE", val: pattern }); return this; }
-  ilike(col: string, pattern: string)  { this.filters.push({ col, op: "LIKE", val: pattern }); return this; }
-  not(col: string, op: string, val: unknown) {
-    if (op === "eq") this.filters.push({ col, op: "!=", val });
-    else if (op === "is") this.filters.push({ col, op: "IS NOT", val });
+  eq(c: string, v: unknown)  { this.filters.push({ col: c, op: "=", val: v }); return this; }
+  neq(c: string, v: unknown) { this.filters.push({ col: c, op: "!=", val: v }); return this; }
+  gt(c: string, v: unknown)  { this.filters.push({ col: c, op: ">", val: v }); return this; }
+  gte(c: string, v: unknown) { this.filters.push({ col: c, op: ">=", val: v }); return this; }
+  lt(c: string, v: unknown)  { this.filters.push({ col: c, op: "<", val: v }); return this; }
+  lte(c: string, v: unknown) { this.filters.push({ col: c, op: "<=", val: v }); return this; }
+  like(c: string, p: string)  { this.filters.push({ col: c, op: "LIKE", val: p }); return this; }
+  ilike(c: string, p: string) { this.filters.push({ col: c, op: "LIKE", val: p }); return this; }
+
+  not(c: string, op: string, v: unknown) {
+    if (op === "eq") this.filters.push({ col: c, op: "!=", val: v });
+    else if (op === "is") this.filters.push({ col: c, op: "IS NOT", val: v });
     return this;
   }
-  is(col: string, val: null | boolean) {
-    if (val === null) this.filters.push({ col, op: "IS", val: null });
-    else this.filters.push({ col, op: "=", val: val ? 1 : 0 });
+  is(c: string, v: null | boolean) {
+    if (v === null) this.filters.push({ col: c, op: "IS", val: null });
+    else this.filters.push({ col: c, op: "=", val: v ? 1 : 0 });
     return this;
   }
-  in(col: string, vals: unknown[]) {
+  in(c: string, vals: unknown[]) {
     if (vals.length) {
       const marks = vals.map(() => "?").join(",");
-      this.filters.push({ col, op: `IN (${marks})`, val: vals });
-    } else {
-      this.filters.push({ col, op: "IN", val: [] });
-    }
+      this.filters.push({ col: c, op: `IN (${marks})`, val: vals });
+    } else this.filters.push({ col: c, op: "IN", val: [] });
     return this;
   }
   or(expr: string) {
-    // Simplistic: "col1.eq.val,col2.eq.val" → (col1=? OR col2=?)
-    const parts = expr.split(",").map((p) => p.trim());
+    const parts = expr.split(",").map(p => p.trim());
     const clauses: string[] = [];
     for (const p of parts) {
-      const m = p.match(/^([a-z_]+)\.(eq|neq|like)\.(.*)$/i);
+      const m = p.match(/^([a-z_]+)\.(eq|neq|like|ilike)\.(.*)$/i);
       if (m) {
         const [, col, op, val] = m;
         const sqlOp = op === "eq" ? "=" : op === "neq" ? "!=" : "LIKE";
         clauses.push(`\`${col}\` ${sqlOp} ?`);
-        this.rawWhereParams.push(op === "like" ? `%${val}%` : val);
+        this.rawWhereParams.push(op === "like" || op === "ilike" ? `%${val}%` : val);
       }
     }
     if (clauses.length) this.rawWhere.push(`(${clauses.join(" OR ")})`);
     return this;
   }
-  filter(col: string, op: string, val: unknown) {
+  filter(c: string, op: string, v: unknown) {
     const map: Record<string, string> = { eq: "=", neq: "!=", gt: ">", gte: ">=", lt: "<", lte: "<=" };
-    if (map[op]) this.filters.push({ col, op: map[op], val });
+    if (map[op]) this.filters.push({ col: c, op: map[op], val: v });
     return this;
   }
 
-  order(col: string, opts?: { ascending?: boolean }) {
-    this.orderBy.push({ col, dir: opts?.ascending === false ? "desc" : "asc" });
+  order(c: string, o?: { ascending?: boolean }) {
+    this.orderBy.push({ col: c, dir: o?.ascending === false ? "desc" : "asc" });
     return this;
   }
   limit(n: number) { this.limitN = n; return this; }
-  range(from: number, to: number) { this.offsetN = from; this.limitN = to - from + 1; return this; }
-  single() { this.singleMode = "single"; return this; }
+  range(f: number, t: number) { this.offsetN = f; this.limitN = t - f + 1; return this; }
+  single()      { this.singleMode = "single"; return this; }
   maybeSingle() { this.singleMode = "maybeSingle"; return this; }
 
   private buildWhere(): { sql: string; params: any[] } {
-    const all: string[] = [...this.rawWhere];
-    const params: any[] = [...this.rawWhereParams];
-
+    const all = [...this.rawWhere];
+    const params = [...this.rawWhereParams];
     for (const f of this.filters) {
       if (f.op.startsWith("IN")) {
         if (Array.isArray(f.val) && f.val.length) {
-          const marks = (f.val as unknown[]).map(() => "?").join(",");
+          const marks = (f.val as any[]).map(() => "?").join(",");
           all.push(`\`${f.col}\` IN (${marks})`);
-          params.push(...(f.val as unknown[]));
-        } else {
-          all.push("1=0");
-        }
-      } else if (f.op === "IS") {
-        all.push(`\`${f.col}\` IS NULL`);
-      } else if (f.op === "IS NOT") {
-        all.push(`\`${f.col}\` IS NOT NULL`);
-      } else {
+          params.push(...(f.val as any[]));
+        } else all.push("1=0");
+      } else if (f.op === "IS")      all.push(`\`${f.col}\` IS NULL`);
+      else if (f.op === "IS NOT")    all.push(`\`${f.col}\` IS NOT NULL`);
+      else {
         all.push(`\`${f.col}\` ${f.op} ?`);
         params.push(typeof f.val === "boolean" ? (f.val ? 1 : 0) : f.val);
       }
@@ -119,8 +110,7 @@ class ServerQueryBuilder {
       return { data: rows[0], error: null };
     }
     if (this.singleMode === "maybeSingle") {
-      if (rows.length === 0) return { data: null, error: null };
-      return { data: rows[0], error: null };
+      return { data: rows[0] ?? null, error: null };
     }
     return { data: rows, error: null };
   }
@@ -128,14 +118,12 @@ class ServerQueryBuilder {
   private async exec(): Promise<Result> {
     try {
       if (this.action === "select") {
-        const { sql: where, params } = this.buildWhere();
-        const order = this.orderBy.length
-          ? ` ORDER BY ${this.orderBy.map((o) => `\`${o.col}\` ${o.dir.toUpperCase()}`).join(", ")}`
-          : "";
-        const limit = this.limitN !== null ? ` LIMIT ${this.limitN}` : "";
-        const offset = this.offsetN !== null ? ` OFFSET ${this.offsetN}` : "";
-        const sql = `SELECT ${this.columns} FROM \`${this.table}\`${where}${order}${limit}${offset}`;
-        const rows = await query<any>(sql, params);
+        const { sql: w, params } = this.buildWhere();
+        const ord = this.orderBy.length
+          ? ` ORDER BY ${this.orderBy.map(o => `\`${o.col}\` ${o.dir.toUpperCase()}`).join(", ")}` : "";
+        const lim = this.limitN !== null ? ` LIMIT ${this.limitN}` : "";
+        const off = this.offsetN !== null ? ` OFFSET ${this.offsetN}` : "";
+        const rows = await query<any>(`SELECT ${this.columns} FROM \`${this.table}\`${w}${ord}${lim}${off}`, params);
         return this.applySingle(rows);
       }
 
@@ -144,13 +132,13 @@ class ServerQueryBuilder {
         const results: any[] = [];
         for (const row of rows) {
           const cols = Object.keys(row);
-          const placeholders = cols.map(() => "?").join(",");
-          const colList = cols.map((c) => `\`${c}\``).join(",");
-          const updateList = cols.map((c) => `\`${c}\` = VALUES(\`${c}\`)`).join(",");
+          const colList = cols.map(c => `\`${c}\``).join(",");
+          const marks = cols.map(() => "?").join(",");
+          const update = cols.map(c => `\`${c}\` = VALUES(\`${c}\`)`).join(",");
           const sql = this.action === "upsert"
-            ? `INSERT INTO \`${this.table}\` (${colList}) VALUES (${placeholders}) ON DUPLICATE KEY UPDATE ${updateList}`
-            : `INSERT INTO \`${this.table}\` (${colList}) VALUES (${placeholders})`;
-          const r = await execute(sql, cols.map((c) => {
+            ? `INSERT INTO \`${this.table}\` (${colList}) VALUES (${marks}) ON DUPLICATE KEY UPDATE ${update}`
+            : `INSERT INTO \`${this.table}\` (${colList}) VALUES (${marks})`;
+          const r = await execute(sql, cols.map(c => {
             const v = row[c];
             return typeof v === "boolean" ? (v ? 1 : 0) : v;
           }));
@@ -161,19 +149,19 @@ class ServerQueryBuilder {
 
       if (this.action === "update") {
         const cols = Object.keys(this.payload);
-        const { sql: where, params } = this.buildWhere();
-        const sql = `UPDATE \`${this.table}\` SET ${cols.map((c) => `\`${c}\` = ?`).join(", ")}${where}`;
-        const allParams = cols.map((c) => {
+        const { sql: w, params } = this.buildWhere();
+        const sql = `UPDATE \`${this.table}\` SET ${cols.map(c => `\`${c}\` = ?`).join(", ")}${w}`;
+        const all = cols.map(c => {
           const v = this.payload[c];
           return typeof v === "boolean" ? (v ? 1 : 0) : v;
         }).concat(params);
-        await execute(sql, allParams);
+        await execute(sql, all);
         return { data: null, error: null };
       }
 
       if (this.action === "delete") {
-        const { sql: where, params } = this.buildWhere();
-        await execute(`DELETE FROM \`${this.table}\`${where}`, params);
+        const { sql: w, params } = this.buildWhere();
+        await execute(`DELETE FROM \`${this.table}\`${w}`, params);
         return { data: null, error: null };
       }
 
@@ -183,9 +171,7 @@ class ServerQueryBuilder {
     }
   }
 
-  then(onfulfilled?: any, onrejected?: any): Promise<any> {
-    return this.exec().then(onfulfilled, onrejected);
-  }
+  then(f?: any, r?: any): Promise<any> { return this.exec().then(f, r); }
 }
 
 const noopAuth = {
@@ -197,12 +183,12 @@ const noopAuth = {
 
 export async function createClient() {
   return {
-    from: (table: string) => new ServerQueryBuilder(table),
+    from: (t: string) => new ServerQueryBuilder(t),
     auth: noopAuth,
     storage: {
-      from: (_bucket: string) => ({
+      from: (_b: string) => ({
         upload: async () => ({ data: null, error: { message: "Storage removed" } }),
-        getPublicUrl: (path: string) => ({ data: { publicUrl: `/uploads/${path}` } }),
+        getPublicUrl: (p: string) => ({ data: { publicUrl: `/uploads/${p}` } }),
       }),
     },
   };

@@ -88,7 +88,7 @@ export interface SiteSettings {
   about_values: string;
   contact_address: string;
   contact_phone_1: string;
-  contact_phone_2: string;
+  contact_phone_2: string | null;
   contact_email: string;
   contact_working_hours: string;
   google_map_embed_url: string;
