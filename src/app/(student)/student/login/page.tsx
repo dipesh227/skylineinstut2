@@ -1,7 +1,7 @@
 "use client";
+
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { createClient } from "@/utils/supabase/client";
 import { GraduationCap, ArrowRight, Mail, Shield, ArrowLeft } from "lucide-react";
 import Link from "next/link";
 import { motion } from "motion/react";
@@ -11,29 +11,42 @@ export default function StudentLoginPage() {
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const router = useRouter();
-  const supabase = createClient();
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setError("");
-    const clean = identifier.trim().toLowerCase();
-    if (!clean) return;
-    setLoading(true);
 
-    const { data, error: fetchError } = await supabase
-      .from("students")
-      .select("*")
-      .or(`email.ilike."${clean}",roll_number.ilike."${clean}"`)
-      .single();
-
-    if (fetchError || !data) {
-      setError("No student found with that Email or Roll Number.");
-      setLoading(false);
+    const clean = identifier.trim();
+    if (!clean) {
+      setError("Please enter your registered Email or Roll Number.");
       return;
     }
 
-    localStorage.setItem("skyline_student_logged_in_id", data.id);
-    router.replace("/student/dashboard");
+    setLoading(true);
+
+    try {
+      const response = await fetch("/api/student/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        cache: "no-store",
+        body: JSON.stringify({ identifier: clean }),
+      });
+
+      const result = await response.json();
+
+      if (!response.ok) {
+        setError(result.error || "Unable to find your student record.");
+        return;
+      }
+
+      router.replace("/student/dashboard");
+      router.refresh();
+    } catch (err) {
+      console.error("Student login error:", err);
+      setError("Server connection failed. Please try again.");
+    } finally {
+      setLoading(false);
+    }
   };
 
   return (
@@ -45,6 +58,7 @@ export default function StudentLoginPage() {
         className="w-full max-w-md bg-white rounded-3xl shadow-2xl overflow-hidden border border-gray-100 p-6 md:p-8 space-y-6 relative"
       >
         <div className="absolute top-0 inset-x-0 h-2 bg-gradient-to-r from-primary to-secondary" />
+
         <div className="text-center space-y-2">
           <motion.div
             initial={{ scale: 0.8 }}
@@ -54,25 +68,41 @@ export default function StudentLoginPage() {
           >
             <GraduationCap className="w-7 h-7 text-primary" />
           </motion.div>
-          <h2 className="text-xl font-bold font-heading text-slate-900">Student Portal Entry</h2>
-          <p className="text-xs text-gray-500">Access your digital student ID card & fee receipts.</p>
+
+          <h2 className="text-xl font-bold font-heading text-slate-900">
+            Student Portal Entry
+          </h2>
+          <p className="text-xs text-gray-500">
+            Access your digital student ID card and fee receipts.
+          </p>
         </div>
+
         <form onSubmit={handleLogin} className="space-y-4 text-left">
           <div className="space-y-1.5">
-            <label className="block text-[11px] font-bold text-gray-500 uppercase tracking-wider">Registered Email or Roll Number</label>
+            <label className="block text-[11px] font-bold text-gray-500 uppercase tracking-wider">
+              Registered Email or Roll Number
+            </label>
+
             <div className="relative">
               <Mail className="absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400 w-4 h-4" />
               <input
                 type="text"
                 required
-                placeholder="E.g., STL-2026-001 or email"
+                autoComplete="username"
+                placeholder="E.g. STL-2026-001 or email"
                 value={identifier}
                 onChange={(e) => setIdentifier(e.target.value)}
                 className="w-full pl-10 pr-4 py-2.5 bg-gray-50/50 border border-gray-200 focus:bg-white rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-primary/25 focus:border-primary transition-all text-gray-800"
               />
             </div>
           </div>
-          {error && <p className="text-xs text-rose-600 font-semibold">{error}</p>}
+
+          {error && (
+            <p role="alert" className="text-xs text-rose-600 font-semibold">
+              {error}
+            </p>
+          )}
+
           <motion.button
             type="submit"
             disabled={loading}
@@ -90,6 +120,7 @@ export default function StudentLoginPage() {
             )}
           </motion.button>
         </form>
+
         <div className="pt-4 border-t border-gray-100 flex items-center justify-between text-[11px] font-semibold">
           <Link href="/" className="flex items-center gap-1 text-gray-400 hover:text-primary transition-colors">
             <ArrowLeft className="w-3.5 h-3.5" /> Back to Home

@@ -31,6 +31,15 @@ import type { Enquiry, Course, Student } from "@/types";
 import { createClient } from "@/utils/supabase/client";
 import { DashboardCharts } from "@/components/admin/DashboardCharts";
 
+// Stable client: do not recreate it on every component render.
+const dashboardSupabase = createClient();
+
+// Reuse dashboard data for 30 seconds.
+let dashboardStudentsCache: {
+  data: Student[];
+  cachedAt: number;
+} | null = null;
+
 // ============================================================
 // TYPES
 // ============================================================
@@ -107,7 +116,6 @@ export const AdminDashboardTab: React.FC<AdminDashboardTabProps> = ({
   courses: coursesProp = [],
   onTabChange,
 }) => {
-  const supabase = createClient();
 
   // ==========================================================
   // STATE
@@ -132,35 +140,56 @@ export const AdminDashboardTab: React.FC<AdminDashboardTabProps> = ({
       setLoadingStudents(true);
       setStudentError(null);
 
-      const { data, error } = await supabase
+      const cached = dashboardStudentsCache;
+
+      if (cached && Date.now() - cached.cachedAt < 30_000) {
+        setStudents(cached.data);
+        setLastUpdated(new Date(cached.cachedAt));
+        return;
+      }
+
+      const { data, error } = await dashboardSupabase
         .from("students")
         .select("*")
-        .order("reg_date", {
-          ascending: false,
-        });
+        .order("reg_date", { ascending: false });
 
       if (error) {
-        console.error("Student dashboard fetch error:", error);
+        const details = error as { message?: unknown; error?: unknown };
+        const message =
+          typeof details.message === "string" ? details.message :
+          typeof details.error === "string" ? details.error :
+          "Unable to load student data.";
 
-        setStudentError(error.message || "Unable to load student data.");
-
+        console.error("Student dashboard fetch error:", message);
+        setStudentError(message);
         setStudents([]);
         return;
       }
 
-      setStudents(Array.isArray(data) ? (data as Student[]) : []);
+      const rows = Array.isArray(data) ? (data as Student[]) : [];
 
-      setLastUpdated(new Date());
+      dashboardStudentsCache = {
+        data: rows,
+        cachedAt: Date.now()
+      };
+
+      setStudents(rows);
+      setLastUpdated(new Date(dashboardStudentsCache.cachedAt));
     } catch (error) {
       console.error("Student dashboard error:", error);
-
-      setStudentError("Unable to load student data.");
-
+      setStudentError(
+        error instanceof Error ? error.message : "Unable to load student data."
+      );
       setStudents([]);
     } finally {
       setLoadingStudents(false);
     }
-  }, [supabase]);
+  }, []);
+
+  const refreshStudents = useCallback(() => {
+    dashboardStudentsCache = null;
+    void loadStudents();
+  }, [loadStudents]);
 
   useEffect(() => {
     loadStudents();
@@ -546,7 +575,7 @@ export const AdminDashboardTab: React.FC<AdminDashboardTabProps> = ({
           </div>
 
           <button
-            onClick={loadStudents}
+            onClick={refreshStudents}
             className="px-3 py-2 rounded-xl bg-white border border-slate-200 text-slate-600 hover:bg-slate-50 flex items-center gap-1.5 text-[10px] font-bold"
           >
             <RefreshCw size={13} />
@@ -576,7 +605,7 @@ export const AdminDashboardTab: React.FC<AdminDashboardTabProps> = ({
           </div>
 
           <button
-            onClick={loadStudents}
+            onClick={refreshStudents}
             className="px-3 py-2 bg-red-600 text-white rounded-lg text-[10px] font-bold"
           >
             Retry

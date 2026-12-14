@@ -2,99 +2,224 @@ import { NextResponse } from "next/server";
 import { getSession } from "@/lib/auth";
 import { query, execute } from "@/lib/db";
 
-const PUBLIC_READ   = new Set([
-  "courses", "team_members", "gallery_images", "testimonials", "site_settings",
+const PUBLIC_READ = new Set([
+  "courses",
+  "team_members",
+  "gallery",
+  "testimonials",
+  "site_settings",
 ]);
+
 const ANON_WRITABLE = new Set(["enquiries"]);
 
 function isSafeTable(t: string) {
-  return /^[a-z_]+$/.test(t) && [...PUBLIC_READ, "enquiries", "users", "admin_config", "subscribers", "students"].includes(t);
+  const allowed = [
+    ...PUBLIC_READ,
+    "enquiries",
+    "users",
+    "admin_config",
+    "subscribers",
+    "students",
+    "staff_members",
+    "branches",
+    "sections",
+  ];
+
+  return /^[a-z_]+$/.test(t) && allowed.includes(t);
 }
 
-function colName(c: string) { return /^[a-z_]+$/.test(c) ? c : null; }
+function colName(c: string) {
+  return /^[a-z_]+$/.test(c) ? c : null;
+}
+
+function hasMasterAdminAccess(session: Awaited<ReturnType<typeof getSession>>) {
+  return (
+    session?.role === "admin" ||
+    (session?.role === "staff" && session.staffRole === "master_admin")
+  );
+}
 
 export async function GET(
   req: Request,
   { params }: { params: Promise<{ table: string }> }
 ) {
   const { table } = await params;
-  if (!isSafeTable(table)) return NextResponse.json({ error: "Invalid table" }, { status: 400 });
+
+  if (!isSafeTable(table)) {
+    return NextResponse.json({ error: "Invalid table" }, { status: 400 });
+  }
 
   const session = await getSession();
-  const isAdmin = session?.role === "admin";
   const staffRole = session?.role === "staff" ? session.staffRole : undefined;
+  const isMasterAdmin = hasMasterAdminAccess(session);
 
-  const canReadStudentsAsStaff =
-    table === "students" &&
-    (
-      staffRole === "master_admin" ||
-      staffRole === "hod" ||
-      staffRole === "teacher"
-    );
+  const isScopedStaff =
+    session?.role === "staff" &&
+    (staffRole === "hod" || staffRole === "teacher");
 
-  if (!isAdmin && !PUBLIC_READ.has(table) && !canReadStudentsAsStaff) {
+  const canReadStudentsAsStaff = table === "students" && isScopedStaff;
+  const canReadStaffAsStaff = table === "staff_members" && isScopedStaff;
+  const canReadOrgLookupsAsStaff =
+    (table === "branches" || table === "sections") && isScopedStaff;
+
+  // Enquiries contain contact details. Keep them restricted to Master Admin.
+  if (table === "enquiries" && !isMasterAdmin) {
+    return NextResponse.json({ data: [] });
+  }
+
+  if (
+    !isMasterAdmin &&
+    !PUBLIC_READ.has(table) &&
+    !canReadStudentsAsStaff &&
+    !canReadStaffAsStaff &&
+    !canReadOrgLookupsAsStaff
+  ) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
+
   const url = new URL(req.url);
   const where: string[] = [];
   const vals: unknown[] = [];
 
-  for (const [k, v] of url.searchParams.entries()) {
-    if (k.startsWith("_")) continue;
-    const col = colName(k);
-    if (!col) continue;
-    where.push(`\`${col}\` = ?`);
-    vals.push(v);
+  for (const [key, value] of url.searchParams.entries()) {
+    if (key.startsWith("_")) continue;
+
+    const column = colName(key);
+    if (!column) continue;
+
+    where.push(`\`${column}\` = ?`);
+    vals.push(value);
   }
 
-  // Enforce staff access scope on the server.
-  if (!isAdmin && canReadStudentsAsStaff) {
+  // Restrict student and staff records to the logged-in staff member's scope.
+  if (!isMasterAdmin && (canReadStudentsAsStaff || canReadStaffAsStaff)) {
     if (staffRole === "hod") {
-      const branchId = session?.branchId;
-
-      if (!branchId) {
-        return NextResponse.json({ error: "Staff branch not assigned" }, { status: 403 });
+      if (!session?.branchId) {
+        return NextResponse.json(
+          { error: "Staff branch not assigned" },
+          { status: 403 }
+        );
       }
 
       where.push("`branch_id` = ?");
-      vals.push(branchId);
+      vals.push(session.branchId);
     } else if (staffRole === "teacher") {
-      const sectionId = session?.sectionId;
-
-      if (!sectionId) {
-        return NextResponse.json({ error: "Staff section not assigned" }, { status: 403 });
+      if (!session?.sectionId) {
+        return NextResponse.json(
+          { error: "Staff section not assigned" },
+          { status: 403 }
+        );
       }
 
       where.push("`section_id` = ?");
-      vals.push(sectionId);
+      vals.push(session.sectionId);
     }
   }
+
+  // Limit organisation lookups to the staff member's assigned area.
+  if (!isMasterAdmin && table === "branches") {
+    if (!session?.branchId) {
+      return NextResponse.json({ data: [] });
+    }
+
+    where.push("`id` = ?");
+    vals.push(session.branchId);
+  }
+
+  if (!isMasterAdmin && table === "sections") {
+    if (staffRole === "hod" && session?.branchId) {
+      where.push("`branch_id` = ?");
+      vals.push(session.branchId);
+    } else if (staffRole === "teacher" && session?.sectionId) {
+      where.push("`id` = ?");
+      vals.push(session.sectionId);
+    } else {
+      return NextResponse.json({ data: [] });
+    }
+  }
+
   const orderParam = url.searchParams.get("_order");
   const limitParam = url.searchParams.get("_limit");
 
   let orderSql = "";
+
   if (orderParam) {
-    const [oc, dir] = orderParam.split(":");
-    const col = colName(oc);
-    if (col) orderSql = ` ORDER BY \`${col}\` ${dir === "desc" ? "DESC" : "ASC"}`;
+    const [orderColumn, direction] = orderParam.split(":");
+    const column = colName(orderColumn);
+
+    if (column) {
+      orderSql = ` ORDER BY \`${column}\` ${
+        direction === "desc" ? "DESC" : "ASC"
+      }`;
+    }
   }
 
   let limitSql = "";
+
   if (limitParam) {
-    const n = parseInt(limitParam, 10);
-    if (Number.isFinite(n) && n > 0 && n <= 1000) limitSql = ` LIMIT ${n}`;
+    const limit = parseInt(limitParam, 10);
+
+    if (Number.isFinite(limit) && limit > 0 && limit <= 1000) {
+      limitSql = ` LIMIT ${limit}`;
+    }
   }
 
-  const sql = `SELECT * FROM \`${table}\`` +
-    (where.length ? ` WHERE ${where.join(" AND ")}` : "") +
-    orderSql + limitSql;
-
   try {
+    // Read actual columns from MySQL so schema differences do not break the API.
+    const columnRows = await query<{ COLUMN_NAME: string }>(
+      `SELECT COLUMN_NAME
+       FROM information_schema.COLUMNS
+       WHERE TABLE_SCHEMA = DATABASE()
+         AND TABLE_NAME = ?
+       ORDER BY ORDINAL_POSITION`,
+      [table]
+    );
+
+    const hiddenColumns = new Set<string>();
+
+    if (table === "staff_members") {
+      hiddenColumns.add("password_hash");
+    }
+
+    if (table === "site_settings") {
+      hiddenColumns.add("office_seal_base64");
+      hiddenColumns.add("hod_signature_base64");
+    }
+
+    const columns = columnRows
+      .map((row) => String(row.COLUMN_NAME))
+      .filter(
+        (column) =>
+          /^[a-z_]+$/.test(column) && !hiddenColumns.has(column)
+      );
+
+    if (columns.length === 0) {
+      return NextResponse.json(
+        { error: "No readable columns found for this table" },
+        { status: 500 }
+      );
+    }
+
+    const selectSql =
+      `SELECT ${columns.map((column) => `\`${column}\``).join(", ")} ` +
+      `FROM \`${table}\``;
+
+    const sql =
+      selectSql +
+      (where.length ? ` WHERE ${where.join(" AND ")}` : "") +
+      orderSql +
+      limitSql;
+
     const data = await query(sql, vals);
+
     return NextResponse.json({ data });
-  } catch (e: unknown) {
-    const msg = e instanceof Error ? e.message : "DB error";
-    return NextResponse.json({ error: msg }, { status: 500 });
+  } catch (error) {
+    console.error(`Database GET error for ${table}:`, error);
+
+    return NextResponse.json(
+      { error: "Unable to load requested data" },
+      { status: 500 }
+    );
   }
 }
 
@@ -103,24 +228,54 @@ export async function POST(
   { params }: { params: Promise<{ table: string }> }
 ) {
   const { table } = await params;
-  if (!isSafeTable(table)) return NextResponse.json({ error: "Invalid table" }, { status: 400 });
+
+  if (!isSafeTable(table)) {
+    return NextResponse.json({ error: "Invalid table" }, { status: 400 });
+  }
 
   const session = await getSession();
-  const isAdmin = session?.role === "admin";
-  if (!isAdmin && !ANON_WRITABLE.has(table)) {
+  const isMasterAdmin = hasMasterAdminAccess(session);
+
+  if (!isMasterAdmin && !ANON_WRITABLE.has(table)) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+  }
+
+  // Sensitive records require dedicated validated write handlers.
+  if (["students", "staff_members", "branches", "sections"].includes(table)) {
+    return NextResponse.json(
+      { error: "Use the dedicated management endpoint for this table" },
+      { status: 403 }
+    );
   }
 
   try {
     const body = (await req.json()) as Record<string, unknown>;
-    const cols = Object.keys(body).filter((c) => colName(c));
-    if (!cols.length) return NextResponse.json({ error: "No valid columns" }, { status: 400 });
+    const columns = Object.keys(body).filter((column) => colName(column));
 
-    const sql = `INSERT INTO \`${table}\` (${cols.map((c) => `\`${c}\``).join(",")}) VALUES (${cols.map(() => "?").join(",")})`;
-    const r = await execute(sql, cols.map((c) => body[c]));
-    return NextResponse.json({ data: { ...body, id: r.insertId } }, { status: 201 });
-  } catch (e: unknown) {
-    const msg = e instanceof Error ? e.message : "DB error";
-    return NextResponse.json({ error: msg }, { status: 500 });
+    if (!columns.length) {
+      return NextResponse.json({ error: "No valid columns" }, { status: 400 });
+    }
+
+    const sql =
+      `INSERT INTO \`${table}\` ` +
+      `(${columns.map((column) => `\`${column}\``).join(",")}) ` +
+      `VALUES (${columns.map(() => "?").join(",")})`;
+
+    const result = await execute(
+      sql,
+      columns.map((column) => body[column])
+    );
+
+    return NextResponse.json(
+      { data: { ...body, id: result.insertId } },
+      { status: 201 }
+    );
+  } catch (error) {
+    console.error(`Database POST error for ${table}:`, error);
+
+    return NextResponse.json(
+      { error: "Unable to save requested data" },
+      { status: 500 }
+    );
   }
 }

@@ -1,7 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { createClient } from "@/utils/supabase/client";
 import {
   GraduationCap,
   LogOut,
@@ -35,7 +34,6 @@ import LoadingScreen from "@/components/LoadingScreen";
 
 export default function StudentDashboardPage() {
   const router = useRouter();
-  const supabase = createClient();
   const [student, setStudent] = useState<Student | null>(null);
   const [settings, setSettings] = useState<SiteSettings | null>(null);
   const [activeTab, setActiveTab] = useState<
@@ -45,57 +43,40 @@ export default function StudentDashboardPage() {
   const [certificateBlobUrl, setCertificateBlobUrl] = useState<string>("");
 
   useEffect(() => {
-    const id = localStorage.getItem("skyline_student_logged_in_id");
-    if (!id) {
-      router.replace("/student/login");
-      return;
-    }
-    (async () => {
-      const { data: stud } = await supabase
-        .from("students")
-        .select("*")
-        .eq("id", id)
-        .single();
-      if (!stud) {
-        router.replace("/student/login");
-        return;
+    let cancelled = false;
+
+    async function loadStudentDashboard() {
+      try {
+        const response = await fetch("/api/student/me", {
+          method: "GET",
+          cache: "no-store",
+        });
+
+        if (!response.ok) {
+          router.replace("/student/login");
+          return;
+        }
+
+        const result = await response.json();
+
+        if (!cancelled && result.data?.student) {
+          setStudent(result.data.student);
+          setSettings(result.data.settings ?? null);
+        } else if (!cancelled) {
+          router.replace("/student/login");
+        }
+      } catch (error) {
+        console.error("Student dashboard fetch error:", error);
+        if (!cancelled) router.replace("/student/login");
       }
-      const [{ data: att }, { data: res }, { data: led }] = await Promise.all([
-        supabase.from("student_attendance").select("*").eq("student_id", id),
-        supabase.from("student_results").select("*").eq("student_id", id),
-        supabase.from("fee_ledger_entries").select("*").eq("student_id", id),
-      ]);
-      setStudent({
-        ...stud,
-        attendance_records:
-          att?.map((a) => ({ date: a.attendance_date, status: a.status })) ||
-          [],
-        results_records:
-          res?.map((r) => ({
-            exam_name: r.exam_name,
-            subject: r.subject,
-            marks_obtained: r.marks_obtained,
-            max_marks: r.max_marks,
-            remarks: r.remarks,
-            created_at: r.created_at,
-          })) || [],
-        fee_ledgers:
-          led?.map((l) => ({
-            id: l.id,
-            date: l.payment_date,
-            amount: l.amount,
-            collected_by: l.collected_by,
-            payment_mode: l.payment_mode,
-            remarks: l.remarks,
-          })) || [],
-      });
-      const { data: setData } = await supabase
-        .from("site_settings")
-        .select("*")
-        .single();
-      if (setData) setSettings(setData);
-    })();
-  }, []);
+    }
+
+    loadStudentDashboard();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [router]);
 
   useEffect(() => {
     if (
@@ -120,9 +101,16 @@ export default function StudentDashboardPage() {
     };
   }, [activeTab, student, settings, qrCodeBase64]);
 
-  const handleLogout = () => {
-    localStorage.removeItem("skyline_student_logged_in_id");
-    router.push("/student/login");
+  const handleLogout = async () => {
+    try {
+      await fetch("/api/auth/logout", {
+        method: "POST",
+        cache: "no-store",
+      });
+    } finally {
+      router.replace("/student/login");
+      router.refresh();
+    }
   };
 
   if (!student) return <LoadingScreen />;
