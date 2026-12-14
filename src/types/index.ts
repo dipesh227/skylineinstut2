@@ -118,11 +118,25 @@ export interface StudentAttendance {
 }
 
 export interface StudentResult {
+  id?: string;
   exam_name: string;
   subject: string;
   marks_obtained: number;
   max_marks: number;
   remarks?: string;
+  created_at?: string | null;
+  is_summary?: boolean;
+}
+
+export interface StudentFinalAssessmentSummary {
+  student_id?: string | null;
+  roll_number?: string | null;
+  student_name?: string | null;
+  course_name?: string | null;
+  total_obtained?: number | null;
+  total_max?: number | null;
+  percentage?: number | null;
+  result_status?: string | null;
 }
 
 export interface FeeLedgerEntry {
@@ -154,6 +168,7 @@ export interface Student {
   attendance_records?: StudentAttendance[];
   results_records?: StudentResult[];
   fee_ledgers?: FeeLedgerEntry[];
+  final_assessment_summary?: StudentFinalAssessmentSummary | null;
 }
 
 export type PageId =
