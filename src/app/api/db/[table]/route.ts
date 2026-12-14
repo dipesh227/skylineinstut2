@@ -309,11 +309,37 @@ export async function GET(
 
         const realPhoto = photoRows[0]?.photo_base64 || null;
 
+    // SKYLINE_VERIFY_SETTINGS
+    // Read only the real certificate branding fields from the saved settings row.
+    const verificationSettingsRows = await query<{
+      institute_name: string | null;
+      site_logo_base64: string | null;
+      office_seal_base64: string | null;
+      hod_signature_base64: string | null;
+      contact_address: string | null;
+      contact_phone_1: string | null;
+      contact_email: string | null;
+    }>(
+      `SELECT
+         institute_name,
+         site_logo_base64,
+         office_seal_base64,
+         hod_signature_base64,
+         contact_address,
+         contact_phone_1,
+         contact_email
+       FROM site_settings
+       ORDER BY updated_at DESC
+       LIMIT 1`
+    );
+
+    const verificationSettings = verificationSettingsRows[0] || null;
         responseData = [{
           ...studentRow,
           photo_base64: realPhoto,
           verification_results: resultRecords,
-          verification_has_results: hasVerificationResults
+          verification_has_results: hasVerificationResults,
+          verification_settings: verificationSettings
         }];
       }
     }

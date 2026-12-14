@@ -23,10 +23,7 @@ export default function VerifyPage() {
   const [hasResults, setHasResults] = useState(false);
 
   useEffect(() => {
-    (async () => {
-      const { data } = await supabase.from("site_settings").select("*").single();
-      if (data) setSettings(data);
-    })();
+    // Certificate settings are loaded with the verified student record.
     if (initialRoll) handleVerify(initialRoll);
   }, []);
 
@@ -57,7 +54,29 @@ export default function VerifyPage() {
       const studentData = data as Student & {
         verification_results?: Student["results_records"];
         verification_has_results?: boolean;
+        verification_settings?: {
+          institute_name?: string | null;
+          site_logo_base64?: string | null;
+          office_seal_base64?: string | null;
+          hod_signature_base64?: string | null;
+          contact_address?: string | null;
+          contact_phone_1?: string | null;
+          contact_email?: string | null;
+        };
       };
+
+      // Use only the actual branding assets returned by the database.
+      const savedSettings = studentData.verification_settings;
+
+      if (savedSettings) {
+        setSettings({
+          ...(savedSettings as unknown as SiteSettings),
+          site_logo_base64: normalizeImageSrc(savedSettings.site_logo_base64),
+          office_seal_base64: normalizeImageSrc(savedSettings.office_seal_base64),
+          hod_signature_base64: normalizeImageSrc(savedSettings.hod_signature_base64)
+        } as SiteSettings);
+      }
+
 
       const resultRecords = Array.isArray(studentData.verification_results)
         ? studentData.verification_results
