@@ -43,7 +43,7 @@ export async function GET() {
         [session.userId]
       ),
       query<Record<string, any>>(
-        `SELECT exam_name, subject, marks_obtained, max_marks, remarks, created_at
+        `SELECT id, exam_name, subject, marks_obtained, max_marks, remarks, created_at
          FROM student_results
          WHERE student_id = ?
          ORDER BY created_at DESC`,
