@@ -1,5 +1,5 @@
 "use client";
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { Plus, Search, User, Phone, Mail, BookOpen, Calendar, Edit2, Trash2, Upload, CreditCard, FileSpreadsheet, IdCard, AlertCircle, Download } from 'lucide-react';
 import { Student, Course, SiteSettings } from '@/types';
 import { useToast } from '@/components/Toast';
@@ -19,6 +19,7 @@ export const AdminStudentsTab: React.FC<AdminStudentsTabProps> = ({ courses, stu
   const supabase = createClient();
   const { settings } = useAdminContext();
   const [pdfSettings, setPdfSettings] = useState<SiteSettings | null>(settings);
+  const pdfSettingsRef = useRef<SiteSettings | null>(settings);
   const [attendanceHistory, setAttendanceHistory] = useState<Array<{ student_id: string; date: string; status: string }>>([]);
 
   const [searchQuery, setSearchQuery] = useState('');
@@ -51,7 +52,8 @@ export const AdminStudentsTab: React.FC<AdminStudentsTabProps> = ({ courses, stu
     if (!response.ok || !payload.data?.student) {
       throw new Error(payload.error || "Unable to load student details.");
     }
-    setPdfSettings(payload.data.settings ?? settings);
+    pdfSettingsRef.current = payload.data.settings ?? settings;
+    setPdfSettings(pdfSettingsRef.current);
     return payload.data.student as Student;
   };
 
@@ -271,8 +273,8 @@ export const AdminStudentsTab: React.FC<AdminStudentsTabProps> = ({ courses, stu
                       <td className="px-6 py-4"><div className="text-[11px]"><span>Total: ₹{s.fee_amount}</span><br/><span className="text-emerald-600">Paid: ₹{s.fee_paid}</span><br/><span className={isPaidFull ? 'text-emerald-600' : 'text-rose-500'}>Due: ₹{balance}</span></div></td>
                       <td className="px-6 py-4"><span>{s.reg_date}</span><br/><span className="text-rose-500">Till: {s.valid_till}</span></td>
                       <td className="px-6 py-4 text-right"><div className="flex justify-end gap-1">
-                        <button onClick={async () => { try { const full = await fetchFullStudent(s.id); downloadStudentIdPdf(full, pdfSettings || settings); } catch (error) { showToast(error instanceof Error ? error.message : "Unable to create ID card", "error"); } }} className="p-1.5 text-slate-500 hover:text-primary" title="ID Card"><CreditCard className="w-4 h-4" /></button>
-                        <button onClick={async () => { try { const full = await fetchFullStudent(s.id); downloadFeeSlipPdf(full, pdfSettings || settings); } catch (error) { showToast(error instanceof Error ? error.message : "Unable to create fee slip", "error"); } }} className="p-1.5 text-slate-500 hover:text-emerald-600" title="Fee Slip"><FileSpreadsheet className="w-4 h-4" /></button>
+                        <button onClick={async () => { try { const full = await fetchFullStudent(s.id); downloadStudentIdPdf(full, pdfSettingsRef.current || pdfSettings || settings); } catch (error) { showToast(error instanceof Error ? error.message : "Unable to create ID card", "error"); } }} className="p-1.5 text-slate-500 hover:text-primary" title="ID Card"><CreditCard className="w-4 h-4" /></button>
+                        <button onClick={async () => { try { const full = await fetchFullStudent(s.id); downloadFeeSlipPdf(full, pdfSettingsRef.current || pdfSettings || settings); } catch (error) { showToast(error instanceof Error ? error.message : "Unable to create fee slip", "error"); } }} className="p-1.5 text-slate-500 hover:text-emerald-600" title="Fee Slip"><FileSpreadsheet className="w-4 h-4" /></button>
                         <button onClick={() => openResultsModal(s)} className="p-1.5 text-indigo-500 hover:text-indigo-600" title="Results"><BookOpen className="w-4 h-4" /></button>
                         <button onClick={() => handleOpenEditModal(s)} className="p-1.5 text-slate-500 hover:text-amber-600"><Edit2 className="w-4 h-4" /></button>
                         <button onClick={() => handleDeleteStudent(s.id, s.name)} className="p-1.5 text-slate-500 hover:text-rose-600"><Trash2 className="w-4 h-4" /></button>
@@ -423,8 +425,8 @@ export const AdminStudentsTab: React.FC<AdminStudentsTabProps> = ({ courses, stu
                 </div>
                 <div className="flex justify-end gap-3">
                   <button onClick={handleAddResult} className="px-5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-xl shadow-md flex items-center gap-1.5"><Plus className="w-3.5 h-3.5" /> Save Result Record</button>
-                  <button onClick={() => downloadResultsPdf(resultsStudent, pdfSettings || settings)} className="px-5 py-2 bg-emerald-600 text-white text-xs font-bold rounded-xl shadow-md flex items-center gap-1.5"><Download className="w-3.5 h-3.5" /> Download Grade Sheet</button>
-                  <button onClick={async () => { const verificationUrl = `${window.location.origin}/verify?roll=${encodeURIComponent(resultsStudent.roll_number)}`; const qr = await generateQrCode(verificationUrl); downloadCertificatePdf(resultsStudent, pdfSettings || settings, qr); }} className="px-5 py-2 bg-primary text-white text-xs font-bold rounded-xl shadow-md flex items-center gap-1.5"><Download className="w-3.5 h-3.5" /> Download Certificate</button>
+                  <button onClick={() => downloadResultsPdf(resultsStudent, pdfSettingsRef.current || pdfSettings || settings)} className="px-5 py-2 bg-emerald-600 text-white text-xs font-bold rounded-xl shadow-md flex items-center gap-1.5"><Download className="w-3.5 h-3.5" /> Download Grade Sheet</button>
+                  <button onClick={async () => { const verificationUrl = `${window.location.origin}/verify?roll=${encodeURIComponent(resultsStudent.roll_number)}`; const qr = await generateQrCode(verificationUrl); downloadCertificatePdf(resultsStudent, pdfSettingsRef.current || pdfSettings || settings, qr); }} className="px-5 py-2 bg-primary text-white text-xs font-bold rounded-xl shadow-md flex items-center gap-1.5"><Download className="w-3.5 h-3.5" /> Download Certificate</button>
                 </div>
               </div>
             </div>
