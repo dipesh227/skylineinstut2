@@ -25,15 +25,15 @@ export function getPool(): mysql.Pool {
 
 export async function query<T = Record<string, unknown>>(
   sql: string,
-  params: unknown[] = []
+  params: any[] = []
 ): Promise<T[]> {
-  const [rows] = await getPool().execute(sql, params);
+  const [rows] = await getPool().execute(sql, params as any);
   return rows as T[];
 }
 
 export async function queryOne<T = Record<string, unknown>>(
   sql: string,
-  params: unknown[] = []
+  params: any[] = []
 ): Promise<T | null> {
   const rows = await query<T>(sql, params);
   return rows[0] ?? null;
@@ -41,8 +41,8 @@ export async function queryOne<T = Record<string, unknown>>(
 
 export async function execute(
   sql: string,
-  params: unknown[] = []
+  params: any[] = []
 ): Promise<mysql.ResultSetHeader> {
-  const [result] = await getPool().execute(sql, params);
+  const [result] = await getPool().execute(sql, params as any);
   return result as mysql.ResultSetHeader;
 }
