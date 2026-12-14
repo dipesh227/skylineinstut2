@@ -252,7 +252,13 @@ export function downloadCertificatePdf(
   const certResults = student.results_records || [];
   let totalObt = 0, totalMax = 0;
   certResults.forEach(r => { totalObt += Number(r.marks_obtained || 0); totalMax += Number(r.max_marks || 0); });
-  const percentage = totalMax > 0 ? (totalObt / totalMax) * 100 : 100;
+  const summaryPercentage = Number(student.final_assessment_summary?.percentage);
+  const percentage =
+    totalMax > 0
+      ? (totalObt / totalMax) * 100
+      : Number.isFinite(summaryPercentage)
+        ? summaryPercentage
+        : 0;
   const grade = getGrade(percentage);
   doc.setTextColor('#15803D');
   doc.text(grade, col4X, metaYTextVal, { align: 'center' });
@@ -442,7 +448,13 @@ export function generateCertificateBlob(
   const certResults = student.results_records || [];
   let totalObt = 0, totalMax = 0;
   certResults.forEach(r => { totalObt += Number(r.marks_obtained || 0); totalMax += Number(r.max_marks || 0); });
-  const percentage = totalMax > 0 ? (totalObt / totalMax) * 100 : 100;
+  const summaryPercentage = Number(student.final_assessment_summary?.percentage);
+  const percentage =
+    totalMax > 0
+      ? (totalObt / totalMax) * 100
+      : Number.isFinite(summaryPercentage)
+        ? summaryPercentage
+        : 0;
   const grade = getGrade(percentage);
   doc.setTextColor('#15803D');
   doc.text(grade, col4X, metaYTextVal, { align: 'center' });
