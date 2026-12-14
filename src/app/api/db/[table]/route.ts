@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { getSession } from "@/lib/auth";
-import { query, execute } from "@/lib/db";
+import { getPool, query, execute } from "@/lib/db";
 
 const PUBLIC_READ = new Set([
   "courses",
@@ -351,9 +351,7 @@ export async function GET(
     return NextResponse.json(
       { error: "Unable to load requested data" },
       { status: 500 }
-    );
-  }
-}
+    )
 
 export async function POST(
   req: Request,
@@ -372,38 +370,192 @@ export async function POST(
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 
-  // Sensitive records require dedicated validated write handlers.
-  if (["students", "staff_members", "branches", "sections"].includes(table)) {
-    return NextResponse.json(
-      { error: "Use the dedicated management endpoint for this table" },
-      { status: 403 }
-    );
-  }
+  const upsertAllowed = new Set([
+    "courses",
+    "team_members",
+    "gallery",
+    "testimonials",
+    "site_settings",
+    "enquiries",
+  ]);
 
   try {
-    const body = (await req.json()) as Record<string, unknown>;
-    const columns = Object.keys(body).filter((column) => colName(column));
+    const body = await req.json();
 
-    if (!columns.length) {
-      return NextResponse.json({ error: "No valid columns" }, { status: 400 });
+    const bodyObject =
+      body !== null && typeof body === "object" && !Array.isArray(body)
+        ? body as Record<string, unknown>
+        : null;
+
+    const isUpsert = bodyObject?.__skylineOperation === "upsert";
+    const rows = isUpsert ? bodyObject?.rows : [body];
+
+    if (isUpsert && (!isMasterAdmin || !upsertAllowed.has(table))) {
+      return NextResponse.json(
+        { error: "UPSERT is not allowed for this table." },
+        { status: 403 }
+      );
     }
 
+    if (["students", "staff_members", "branches", "sections"].includes(table)) {
+      return NextResponse.json(
+        { error: "Use the dedicated management endpoint for this table" },
+        { status: 403 }
+      );
+    }
+
+    if (
+      !Array.isArray(rows) ||
+      rows.length === 0 ||
+      rows.length > 100 ||
+      (!isUpsert && rows.length !== 1)
+    ) {
+      return NextResponse.json(
+        { error: "Invalid record payload." },
+        { status: 400 }
+      );
+    }
+
+    const records = rows as Array<Record<string, unknown>>;
+
+    if (records.some(row => !row || typeof row !== "object" || Array.isArray(row))) {
+      return NextResponse.json(
+        { error: "Every record must be a valid object." },
+        { status: 400 }
+      );
+    }
+
+    const schemaRows = await query<{ COLUMN_NAME: string }>(
+      `SELECT COLUMN_NAME
+       FROM information_schema.COLUMNS
+       WHERE TABLE_SCHEMA = DATABASE()
+         AND TABLE_NAME = ?
+       ORDER BY ORDINAL_POSITION`,
+      [table]
+    );
+
+    const availableColumns = new Set(
+      schemaRows.map(row => String(row.COLUMN_NAME))
+    );
+
+    if (availableColumns.size === 0) {
+      return NextResponse.json(
+        { error: "Database table not found." },
+        { status: 500 }
+      );
+    }
+
+    for (const record of records) {
+      const columns = Object.keys(record);
+
+      if (
+        columns.length === 0 ||
+        columns.some(column => !colName(column) || !availableColumns.has(column))
+      ) {
+        return NextResponse.json(
+          { error: "Invalid or unsupported database column." },
+          { status: 400 }
+        );
+      }
+
+      if (isUpsert && !Object.prototype.hasOwnProperty.call(record, "id")) {
+        return NextResponse.json(
+          { error: "Every UPSERT record must contain an id." },
+          { status: 400 }
+        );
+      }
+    }
+
+    if (isUpsert) {
+      // Group records by matching columns so optional fields are not overwritten.
+      const groups = new Map<
+        string,
+        { columns: string[]; rows: Array<Record<string, unknown>> }
+      >();
+
+      for (const record of records) {
+        const columns = Object.keys(record).sort();
+        const key = JSON.stringify(columns);
+        const group = groups.get(key);
+
+        if (group) {
+          group.rows.push(record);
+        } else {
+          groups.set(key, { columns, rows: [record] });
+        }
+      }
+
+      const connection = await getPool().getConnection();
+
+      try {
+        await connection.beginTransaction();
+
+        for (const group of groups.values()) {
+          const columnSql = group.columns
+            .map(column => `\`${column}\``)
+            .join(", ");
+
+          const rowSql = `(${group.columns.map(() => "?").join(", ")})`;
+          const updateColumns = group.columns.filter(column => column !== "id");
+
+          const updateSql = updateColumns.length
+            ? updateColumns
+                .map(column => `\`${column}\` = VALUES(\`${column}\`)`)
+                .join(", ")
+            : "`id` = VALUES(`id`)";
+
+          // Execute in small batches to limit statement size.
+          for (let offset = 0; offset < group.rows.length; offset += 25) {
+            const batch = group.rows.slice(offset, offset + 25);
+            const valuesSql = batch.map(() => rowSql).join(", ");
+
+            const sql =
+              `INSERT INTO \`${table}\` (${columnSql}) VALUES ${valuesSql} ` +
+              `ON DUPLICATE KEY UPDATE ${updateSql}`;
+
+            const values = batch.flatMap(record =>
+              group.columns.map(column => record[column])
+            );
+
+            await connection.execute(sql, values as any[]);
+          }
+        }
+
+        await connection.commit();
+      } catch (error) {
+        try {
+          await connection.rollback();
+        } catch (rollbackError) {
+          console.error("UPSERT rollback error:", rollbackError);
+        }
+        throw error;
+      } finally {
+        connection.release();
+      }
+
+      return NextResponse.json({ data: records });
+    }
+
+    // Normal single-record INSERT remains available for public enquiry forms.
+    const record = records[0];
+    const columns = Object.keys(record).sort();
+    const columnSql = columns.map(column => `\`${column}\``).join(", ");
+    const placeholders = columns.map(() => "?").join(", ");
+
     const sql =
-      `INSERT INTO \`${table}\` ` +
-      `(${columns.map((column) => `\`${column}\``).join(",")}) ` +
-      `VALUES (${columns.map(() => "?").join(",")})`;
+      `INSERT INTO \`${table}\` (${columnSql}) VALUES (${placeholders})`;
 
     const result = await execute(
       sql,
-      columns.map((column) => body[column])
+      columns.map(column => record[column])
     );
 
     return NextResponse.json(
-      { data: { ...body, id: result.insertId } },
+      { data: { ...record, id: record.id ?? result.insertId } },
       { status: 201 }
     );
   } catch (error) {
-    console.error(`Database POST error for ${table}:`, error);
+    console.error(`Database POST/UPSERT error for ${table}:`, error);
 
     return NextResponse.json(
       { error: "Unable to save requested data" },

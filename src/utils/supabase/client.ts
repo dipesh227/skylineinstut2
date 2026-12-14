@@ -1,4 +1,4 @@
-﻿type Filter = { col: string; op: string; val: unknown };
+type Filter = { col: string; op: string; val: unknown };
 type Result = { data: any; error: { message: string; code?: string } | null };
 
 async function apiFetch(path: string, init?: RequestInit): Promise<Response> {
@@ -90,17 +90,32 @@ class ClientQueryBuilder {
       }
 
       if (this.action === "insert" || this.action === "upsert") {
-        const row = Array.isArray(this.payload) ? this.payload[0] : this.payload;
+        const isUpsert = this.action === "upsert";
+        const rows = Array.isArray(this.payload) ? this.payload : [this.payload];
+
+        if (isUpsert && rows.length === 0) {
+          return { data: [], error: null };
+        }
+
+        const payload = isUpsert
+          ? { __skylineOperation: "upsert", rows }
+          : this.payload;
+
         const res = await apiFetch(base, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(row),
+          body: JSON.stringify(payload),
         });
+
         const json = await res.json();
         if (!res.ok) return { data: null, error: json };
-        return this.applySingle([json.data ?? row]);
-      }
 
+        const returnedRows = Array.isArray(json.data)
+          ? json.data
+          : [json.data ?? rows[0]];
+
+        return this.applySingle(returnedRows);
+      }
       if (this.action === "update") {
         const idF = this.filters.find(f => (f.col === "id" || f.col === "key") && f.op === "=");
         if (!idF) return { data: null, error: { message: "Update needs .eq('id', ...)" } };
