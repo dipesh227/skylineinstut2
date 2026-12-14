@@ -1,7 +1,7 @@
 "use client";
 import React, { useState } from 'react';
 import { Plus, Search, User, Phone, Mail, BookOpen, Calendar, Edit2, Trash2, Upload, CreditCard, FileSpreadsheet, IdCard, AlertCircle, Download } from 'lucide-react';
-import { Student, Course } from '@/types';
+import { Student, Course, SiteSettings } from '@/types';
 import { useToast } from '@/components/Toast';
 import { downloadStudentIdPdf, downloadFeeSlipPdf, downloadCertificatePdf, downloadResultsPdf } from '@/lib/pdf';
 import { createClient } from '@/utils/supabase/client';
@@ -18,6 +18,8 @@ export const AdminStudentsTab: React.FC<AdminStudentsTabProps> = ({ courses, stu
   const { showToast } = useToast();
   const supabase = createClient();
   const { settings } = useAdminContext();
+  const [pdfSettings, setPdfSettings] = useState<SiteSettings | null>(settings);
+  const [attendanceHistory, setAttendanceHistory] = useState<Array<{ student_id: string; date: string; status: string }>>([]);
 
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCourseFilter, setSelectedCourseFilter] = useState('');
@@ -41,18 +43,16 @@ export const AdminStudentsTab: React.FC<AdminStudentsTabProps> = ({ courses, stu
   const [remarks, setRemarks] = useState('');
 
   const fetchFullStudent = async (id: string): Promise<Student> => {
-    const { data: stud } = await supabase.from("students").select("*").eq("id", id).single();
-    const [{ data: att }, { data: res }, { data: led }] = await Promise.all([
-      supabase.from("student_attendance").select("*").eq("student_id", id),
-      supabase.from("student_results").select("*").eq("student_id", id),
-      supabase.from("fee_ledger_entries").select("*").eq("student_id", id)
-    ]);
-    return {
-      ...stud,
-      attendance_records: att?.map(a => ({ date: a.attendance_date, status: a.status })) || [],
-      results_records: res?.map(r => ({ exam_name: r.exam_name, subject: r.subject, marks_obtained: r.marks_obtained, max_marks: r.max_marks, remarks: r.remarks })) || [],
-      fee_ledgers: led?.map(l => ({ id: l.id, date: l.payment_date, amount: l.amount, collected_by: l.collected_by, payment_mode: l.payment_mode, remarks: l.remarks })) || []
-    };
+    const response = await fetch(`/api/admin/students/${encodeURIComponent(id)}`, {
+      method: "GET",
+      cache: "no-store",
+    });
+    const payload = await response.json();
+    if (!response.ok || !payload.data?.student) {
+      throw new Error(payload.error || "Unable to load student details.");
+    }
+    setPdfSettings(payload.data.settings ?? settings);
+    return payload.data.student as Student;
   };
 
   const filteredStudents = students.filter(s => {
@@ -124,46 +124,89 @@ export const AdminStudentsTab: React.FC<AdminStudentsTabProps> = ({ courses, stu
   };
 
   const handleSaveAttendance = async () => {
-    const updates = filteredStudents.map(async s => {
-      if (attendanceMap[s.id] !== undefined) {
-        const { error } = await supabase.from("student_attendance").upsert({
-          id: `${s.id}_${attendanceDate}`,
-          student_id: s.id,
-          attendance_date: attendanceDate,
-          status: attendanceMap[s.id]
-        }, { onConflict: 'student_id,attendance_date' });
-        if (error) console.error(error);
-      }
-    });
-    await Promise.all(updates);
-    setIsAttendanceModalOpen(false);
-    showToast('Attendance saved','success');
+    try {
+      const entries = filteredStudents
+        .filter(student => attendanceMap[student.id] !== undefined)
+        .map(student => ({
+          student_id: student.id,
+          status: attendanceMap[student.id],
+        }));
+
+      const response = await fetch("/api/admin/students/attendance", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ attendanceDate, entries }),
+      });
+      const payload = await response.json();
+      if (!response.ok) throw new Error(payload.error || "Attendance save failed.");
+
+      const saved = entries.map(entry => ({
+        student_id: entry.student_id,
+        date: attendanceDate,
+        status: entry.status,
+      }));
+      setAttendanceHistory(previous => [
+        ...previous.filter(row => row.date !== attendanceDate || !saved.some(item => item.student_id === row.student_id)),
+        ...saved,
+      ]);
+      setIsAttendanceModalOpen(false);
+      showToast("Attendance saved", "success");
+    } catch (error) {
+      console.error("Attendance save error:", error);
+      showToast(error instanceof Error ? error.message : "Attendance save failed", "error");
+    }
   };
 
   const handleAddResult = async () => {
-    if(!resultsStudent || !examName.trim() || !subject.trim() || maxMarks <= 0) { showToast('Fill all fields','error'); return; }
-    if(marksObtained > maxMarks) { showToast('Marks > max','error'); return; }
-    const newRecord = {
-      id: `${resultsStudent.id}_${examName}_${subject}`,
-      student_id: resultsStudent.id,
-      exam_name: examName.trim(),
-      subject: subject.trim(),
-      marks_obtained: marksObtained,
-      max_marks: maxMarks,
-      remarks: remarks.trim()
-    };
-    const { error } = await supabase.from("student_results").upsert(newRecord);
-    if (error) { showToast('Error saving result','error'); return; }
+    if (!resultsStudent || !examName.trim() || !subject.trim() || maxMarks <= 0) {
+      showToast("Fill all fields", "error");
+      return;
+    }
+    if (marksObtained < 0 || marksObtained > maxMarks) {
+      showToast("Marks must be between 0 and maximum marks", "error");
+      return;
+    }
 
-    const updatedResults = [...(resultsStudent.results_records || []), {
-      exam_name: examName.trim(), subject: subject.trim(), marks_obtained: marksObtained, max_marks: maxMarks, remarks: remarks.trim()
-    }];
-    const updatedStudent = { ...resultsStudent, results_records: updatedResults };
-    setResultsStudent(updatedStudent);
-    const updatedList = students.map(s => s.id === resultsStudent.id ? updatedStudent : s);
-    onSaveStudents(updatedList);
-    setExamName(''); setSubject(''); setMarksObtained(0); setMaxMarks(100); setRemarks('');
-    showToast('Result added','success');
+    try {
+      const response = await fetch("/api/admin/students/results", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          student_id: resultsStudent.id,
+          exam_name: examName.trim(),
+          subject: subject.trim(),
+          marks_obtained: marksObtained,
+          max_marks: maxMarks,
+          remarks: remarks.trim(),
+        }),
+      });
+      const payload = await response.json();
+      if (!response.ok) throw new Error(payload.error || "Error saving result.");
+
+      const updatedResults = [
+        ...(resultsStudent.results_records || []).filter(record => !record.is_summary),
+        {
+          id: payload.data.id,
+          exam_name: examName.trim(),
+          subject: subject.trim(),
+          marks_obtained: Number(marksObtained),
+          max_marks: Number(maxMarks),
+          remarks: remarks.trim(),
+          created_at: payload.data.created_at,
+        },
+      ];
+      const updatedStudent = { ...resultsStudent, results_records: updatedResults };
+      setResultsStudent(updatedStudent);
+      setExamName("");
+      setSubject("");
+      setMarksObtained(0);
+      setMaxMarks(100);
+      setRemarks("");
+      showToast("Result added", "success");
+    } catch (error) {
+      console.error("Result save error:", error);
+      showToast(error instanceof Error ? error.message : "Error saving result", "error");
+    }
   };
 
   const openResultsModal = async (student: Student) => {
@@ -173,14 +216,28 @@ export const AdminStudentsTab: React.FC<AdminStudentsTabProps> = ({ courses, stu
     setIsResultsModalOpen(true);
   };
 
-  const openAttendanceModal = () => {
-    const initialMap: Record<string, 'Present'|'Absent'|'Late'> = {};
-    filteredStudents.forEach(s => {
-      const rec = s.attendance_records?.find(a => a.date === attendanceDate);
-      initialMap[s.id] = (rec?.status as any) || 'Present';
-    });
-    setAttendanceMap(initialMap);
-    setIsAttendanceModalOpen(true);
+  const openAttendanceModal = async () => {
+    try {
+      const response = await fetch("/api/admin/students/attendance", {
+        method: "GET",
+        cache: "no-store",
+      });
+      const payload = await response.json();
+      if (!response.ok) throw new Error(payload.error || "Unable to load attendance.");
+
+      const records = (payload.data || []) as Array<{ student_id: string; date: string; status: string }>;
+      setAttendanceHistory(records);
+      const initialMap: Record<string, "Present" | "Absent" | "Late"> = {};
+      filteredStudents.forEach(student => {
+        const record = records.find(row => row.student_id === student.id && row.date === attendanceDate);
+        initialMap[student.id] = (record?.status as "Present" | "Absent" | "Late") || "Present";
+      });
+      setAttendanceMap(initialMap);
+      setIsAttendanceModalOpen(true);
+    } catch (error) {
+      console.error("Attendance load error:", error);
+      showToast(error instanceof Error ? error.message : "Unable to load attendance", "error");
+    }
   };
 
   return (
@@ -214,8 +271,8 @@ export const AdminStudentsTab: React.FC<AdminStudentsTabProps> = ({ courses, stu
                       <td className="px-6 py-4"><div className="text-[11px]"><span>Total: ₹{s.fee_amount}</span><br/><span className="text-emerald-600">Paid: ₹{s.fee_paid}</span><br/><span className={isPaidFull ? 'text-emerald-600' : 'text-rose-500'}>Due: ₹{balance}</span></div></td>
                       <td className="px-6 py-4"><span>{s.reg_date}</span><br/><span className="text-rose-500">Till: {s.valid_till}</span></td>
                       <td className="px-6 py-4 text-right"><div className="flex justify-end gap-1">
-                        <button onClick={() => downloadStudentIdPdf(s, settings)} className="p-1.5 text-slate-500 hover:text-primary" title="ID Card"><CreditCard className="w-4 h-4" /></button>
-                        <button onClick={() => downloadFeeSlipPdf(s, settings)} className="p-1.5 text-slate-500 hover:text-emerald-600" title="Fee Slip"><FileSpreadsheet className="w-4 h-4" /></button>
+                        <button onClick={async () => { try { const full = await fetchFullStudent(s.id); downloadStudentIdPdf(full, pdfSettings || settings); } catch (error) { showToast(error instanceof Error ? error.message : "Unable to create ID card", "error"); } }} className="p-1.5 text-slate-500 hover:text-primary" title="ID Card"><CreditCard className="w-4 h-4" /></button>
+                        <button onClick={async () => { try { const full = await fetchFullStudent(s.id); downloadFeeSlipPdf(full, pdfSettings || settings); } catch (error) { showToast(error instanceof Error ? error.message : "Unable to create fee slip", "error"); } }} className="p-1.5 text-slate-500 hover:text-emerald-600" title="Fee Slip"><FileSpreadsheet className="w-4 h-4" /></button>
                         <button onClick={() => openResultsModal(s)} className="p-1.5 text-indigo-500 hover:text-indigo-600" title="Results"><BookOpen className="w-4 h-4" /></button>
                         <button onClick={() => handleOpenEditModal(s)} className="p-1.5 text-slate-500 hover:text-amber-600"><Edit2 className="w-4 h-4" /></button>
                         <button onClick={() => handleDeleteStudent(s.id, s.name)} className="p-1.5 text-slate-500 hover:text-rose-600"><Trash2 className="w-4 h-4" /></button>
@@ -273,7 +330,7 @@ export const AdminStudentsTab: React.FC<AdminStudentsTabProps> = ({ courses, stu
             <div className="p-6 space-y-4">
               <div className="flex items-center gap-3 bg-slate-50 p-4 rounded-xl border">
                 <label className="text-xs font-bold text-gray-700">Date:</label>
-                <input type="date" value={attendanceDate} onChange={(e) => { setAttendanceDate(e.target.value); const newMap: Record<string,'Present'|'Absent'|'Late'> = {}; filteredStudents.forEach(s => { const rec = s.attendance_records?.find(a => a.date === e.target.value); newMap[s.id] = (rec?.status as any) || 'Present'; }); setAttendanceMap(newMap); }} className="px-3 py-1.5 bg-white border rounded-lg text-xs font-mono font-bold" />
+                <input type="date" value={attendanceDate} onChange={(e) => { const nextDate = e.target.value; setAttendanceDate(nextDate); const newMap: Record<string,'Present'|'Absent'|'Late'> = {}; filteredStudents.forEach(student => { const record = attendanceHistory.find(row => row.student_id === student.id && row.date === nextDate); newMap[student.id] = (record?.status as any) || 'Present'; }); setAttendanceMap(newMap); }} className="px-3 py-1.5 bg-white border rounded-lg text-xs font-mono font-bold" />
               </div>
               <div className="border rounded-xl overflow-hidden divide-y max-h-[45vh] overflow-y-auto">
                 {filteredStudents.map(s => (
@@ -325,14 +382,25 @@ export const AdminStudentsTab: React.FC<AdminStudentsTabProps> = ({ courses, stu
                               <td className="px-4 py-3 text-center"><span className={`inline-block px-1.5 py-0.5 rounded font-bold font-mono text-[10px] ${percentage >= 75 ? 'bg-emerald-50 text-emerald-600' : percentage >= 50 ? 'bg-amber-50 text-amber-600' : 'bg-rose-50 text-rose-500'}`}>{percentage}%</span></td>
                               <td className="px-4 py-3 text-gray-500 italic truncate max-w-[140px]" title={rec.remarks}>{rec.remarks || '-'}</td>
                               <td className="px-4 py-3 text-right">
-                                <button onClick={async () => {
-                                  await supabase.from("student_results").delete().eq("id", `${resultsStudent.id}_${rec.exam_name}_${rec.subject}`);
-                                  const updatedRecords = resultsStudent.results_records?.filter((_, idx) => idx !== index) || [];
-                                  const updatedStudent = { ...resultsStudent, results_records: updatedRecords };
-                                  setResultsStudent(updatedStudent);
-                                  onSaveStudents(students.map(s => s.id === resultsStudent.id ? updatedStudent : s));
-                                  showToast('Record removed','success');
-                                }} className="text-rose-500 hover:text-rose-700 p-1">&times;</button>
+                                {!rec.is_summary && rec.id && (
+                                  <button onClick={async () => {
+                                    try {
+                                      const response = await fetch("/api/admin/students/results", {
+                                        method: "DELETE",
+                                        headers: { "Content-Type": "application/json" },
+                                        body: JSON.stringify({ student_id: resultsStudent.id, id: rec.id }),
+                                      });
+                                      const payload = await response.json();
+                                      if (!response.ok) throw new Error(payload.error || "Unable to remove result.");
+                                      const updatedRecords = resultsStudent.results_records?.filter((_, idx) => idx !== index) || [];
+                                      setResultsStudent({ ...resultsStudent, results_records: updatedRecords });
+                                      showToast("Record removed", "success");
+                                    } catch (error) {
+                                      console.error("Result delete error:", error);
+                                      showToast(error instanceof Error ? error.message : "Unable to remove result", "error");
+                                    }
+                                  }} className="text-rose-500 hover:text-rose-700 p-1">&times;</button>
+                                )}
                               </td>
                             </tr>
                           );
@@ -355,8 +423,8 @@ export const AdminStudentsTab: React.FC<AdminStudentsTabProps> = ({ courses, stu
                 </div>
                 <div className="flex justify-end gap-3">
                   <button onClick={handleAddResult} className="px-5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-xl shadow-md flex items-center gap-1.5"><Plus className="w-3.5 h-3.5" /> Save Result Record</button>
-                  <button onClick={() => downloadResultsPdf(resultsStudent, settings)} className="px-5 py-2 bg-emerald-600 text-white text-xs font-bold rounded-xl shadow-md flex items-center gap-1.5"><Download className="w-3.5 h-3.5" /> Download Grade Sheet</button>
-                  <button onClick={async () => { const verificationUrl = `${window.location.origin}/verify?roll=${encodeURIComponent(resultsStudent.roll_number)}`; const qr = await generateQrCode(verificationUrl); downloadCertificatePdf(resultsStudent, settings, qr); }} className="px-5 py-2 bg-primary text-white text-xs font-bold rounded-xl shadow-md flex items-center gap-1.5"><Download className="w-3.5 h-3.5" /> Download Certificate</button>
+                  <button onClick={() => downloadResultsPdf(resultsStudent, pdfSettings || settings)} className="px-5 py-2 bg-emerald-600 text-white text-xs font-bold rounded-xl shadow-md flex items-center gap-1.5"><Download className="w-3.5 h-3.5" /> Download Grade Sheet</button>
+                  <button onClick={async () => { const verificationUrl = `${window.location.origin}/verify?roll=${encodeURIComponent(resultsStudent.roll_number)}`; const qr = await generateQrCode(verificationUrl); downloadCertificatePdf(resultsStudent, pdfSettings || settings, qr); }} className="px-5 py-2 bg-primary text-white text-xs font-bold rounded-xl shadow-md flex items-center gap-1.5"><Download className="w-3.5 h-3.5" /> Download Certificate</button>
                 </div>
               </div>
             </div>
