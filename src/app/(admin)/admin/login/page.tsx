@@ -1,7 +1,6 @@
-"use client";
+﻿"use client";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { createClient } from "@/utils/supabase/client";
 import { ShieldAlert, Mail, Lock, ArrowLeft } from "lucide-react";
 import Link from "next/link";
 import { motion } from "motion/react";
@@ -12,47 +11,60 @@ export default function AdminLoginPage() {
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const router = useRouter();
-  const supabase = createClient();
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setError("");
+
     if (!email.trim() || !password) {
       setError("Email and password are required.");
       return;
     }
+
     setLoading(true);
 
-    const { data, error: fetchError } = await supabase
-      .from("staff_members")
-      .select("*")
-      .eq("email", email.trim().toLowerCase())
-      .single();
+    try {
+      const response = await fetch("/api/auth/staff-login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          email: email.trim().toLowerCase(),
+          password
+        })
+      });
 
-    if (fetchError || !data) {
-      setError("No staff account found.");
+      const result = await response.json().catch(() => ({}));
+      const user =
+        result?.user ||
+        result?.staff ||
+        result?.data?.user ||
+        result?.data ||
+        result;
+
+      if (!response.ok || !user?.id || !user?.role) {
+        setError(
+          result?.error ||
+          (response.status === 401
+            ? "Invalid email or password."
+            : "Login failed. Please try again.")
+        );
+        return;
+      }
+
+      localStorage.setItem("skyline_admin_logged_in", "true");
+      localStorage.setItem("skyline_logged_in_staff_id", String(user.id));
+      localStorage.setItem(
+        "skyline_logged_in_staff_role",
+        String(user.staffRole || user.role)
+      );
+
+      router.replace("/admin/dashboard");
+    } catch {
+      setError("Unable to connect. Please check your internet or server.");
+    } finally {
       setLoading(false);
-      return;
     }
-
-    if (String(data.password_hash) !== String(password)) {
-      setError("Invalid password.");
-      setLoading(false);
-      return;
-    }
-
-    if (!data.is_active) {
-      setError("Account deactivated.");
-      setLoading(false);
-      return;
-    }
-
-    localStorage.setItem("skyline_admin_logged_in", "true");
-    localStorage.setItem("skyline_logged_in_staff_id", data.id);
-    localStorage.setItem("skyline_logged_in_staff_role", data.role);
-    router.replace("/admin/dashboard");
   };
-
   return (
     <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-primary/5 via-white to-cream/20 p-4">
       <motion.div

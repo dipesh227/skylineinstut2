@@ -8,7 +8,7 @@ const PUBLIC_READ   = new Set([
 const ANON_WRITABLE = new Set(["enquiries"]);
 
 function isSafeTable(t: string) {
-  return /^[a-z_]+$/.test(t) && [...PUBLIC_READ, "enquiries", "users", "admin_config", "subscribers"].includes(t);
+  return /^[a-z_]+$/.test(t) && [...PUBLIC_READ, "enquiries", "users", "admin_config", "subscribers", "students"].includes(t);
 }
 
 function colName(c: string) { return /^[a-z_]+$/.test(c) ? c : null; }
@@ -22,10 +22,19 @@ export async function GET(
 
   const session = await getSession();
   const isAdmin = session?.role === "admin";
-  if (!isAdmin && !PUBLIC_READ.has(table)) {
+  const staffRole = session?.role === "staff" ? session.staffRole : undefined;
+
+  const canReadStudentsAsStaff =
+    table === "students" &&
+    (
+      staffRole === "master_admin" ||
+      staffRole === "hod" ||
+      staffRole === "teacher"
+    );
+
+  if (!isAdmin && !PUBLIC_READ.has(table) && !canReadStudentsAsStaff) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
-
   const url = new URL(req.url);
   const where: string[] = [];
   const vals: unknown[] = [];
@@ -38,6 +47,28 @@ export async function GET(
     vals.push(v);
   }
 
+  // Enforce staff access scope on the server.
+  if (!isAdmin && canReadStudentsAsStaff) {
+    if (staffRole === "hod") {
+      const branchId = session?.branchId;
+
+      if (!branchId) {
+        return NextResponse.json({ error: "Staff branch not assigned" }, { status: 403 });
+      }
+
+      where.push("`branch_id` = ?");
+      vals.push(branchId);
+    } else if (staffRole === "teacher") {
+      const sectionId = session?.sectionId;
+
+      if (!sectionId) {
+        return NextResponse.json({ error: "Staff section not assigned" }, { status: 403 });
+      }
+
+      where.push("`section_id` = ?");
+      vals.push(sectionId);
+    }
+  }
   const orderParam = url.searchParams.get("_order");
   const limitParam = url.searchParams.get("_limit");
 

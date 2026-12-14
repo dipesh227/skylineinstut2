@@ -9,6 +9,7 @@ const nextConfig: NextConfig = {
     turbopackPluginRuntimeStrategy: strategy,
   },
   images: {
+    qualities: [75, 80],
     remotePatterns: [
       // Google profile photos (testimonials)
       { protocol: "https", hostname: "lh3.googleusercontent.com", pathname: "/**" },
