@@ -32,6 +32,14 @@ import { generateCertificateBlob } from "@/lib/pdf/Certificate"; // for preview
 import { generateQrCode } from "@/lib/qr";
 import LoadingScreen from "@/components/LoadingScreen";
 
+function isCertificateEligible(student: Student): boolean {
+  const summary = student.final_assessment_summary;
+  if (!summary) return Boolean(student.results_records?.length);
+
+  const status = String(summary.result_status ?? "").trim().toLowerCase();
+  return /^(pass|passed|qualified|successful|success|completed)$/.test(status);
+}
+
 export default function StudentDashboardPage() {
   const router = useRouter();
   const [student, setStudent] = useState<Student | null>(null);
@@ -82,7 +90,7 @@ export default function StudentDashboardPage() {
     if (
       student &&
       activeTab === "certificate" &&
-      student.results_records?.length
+      isCertificateEligible(student)
     ) {
       (async () => {
         const verificationUrl = `${window.location.origin}/verify?roll=${encodeURIComponent(student.roll_number)}`;
@@ -117,8 +125,8 @@ export default function StudentDashboardPage() {
 
   const balance = student.fee_amount - student.fee_paid;
   const isPaidFull = balance <= 0;
-  const hasResults =
-    student.results_records && student.results_records.length > 0;
+  const hasResults = Boolean(student.results_records?.length);
+  const hasCertificate = isCertificateEligible(student);
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-slate-100 via-white to-slate-50">
@@ -279,10 +287,10 @@ export default function StudentDashboardPage() {
               { tab: "feeslip", icon: FileSpreadsheet, label: "Fee Slip" },
               { tab: "attendance", icon: Calendar, label: "Attendance" },
               ...(hasResults
-                ? [
-                    { tab: "results", icon: BarChart3, label: "Results" },
-                    { tab: "certificate", icon: Layers, label: "Certificate" },
-                  ]
+                ? [{ tab: "results", icon: BarChart3, label: "Results" }]
+                : []),
+              ...(hasCertificate
+                ? [{ tab: "certificate", icon: Layers, label: "Certificate" }]
                 : []),
             ].map(({ tab, icon: Icon, label }) => (
               <button
@@ -492,7 +500,7 @@ export default function StudentDashboardPage() {
               </div>
             )}
 
-            {activeTab === "certificate" && hasResults && (
+            {activeTab === "certificate" && hasCertificate && (
               <div className="space-y-4">
                 <div className="flex items-center justify-between flex-wrap gap-3">
                   <h2 className="text-lg font-bold text-slate-900">
