@@ -212,7 +212,113 @@ export async function GET(
 
     const data = await query(sql, vals);
 
-    return NextResponse.json({ data });
+    // SKYLINE_VERIFY_RESULTS_INTEGRATION
+    let responseData = data as Array<Record<string, unknown>>;
+
+    // Only enrich one exact student roll-number lookup.
+    if (
+      table === "students" &&
+      url.searchParams.has("roll_number") &&
+      responseData.length === 1
+    ) {
+      const studentRow = responseData[0];
+      const studentId = String(studentRow.id || "");
+      const requestedRoll = String(url.searchParams.get("roll_number") || "");
+      const actualRoll = String(studentRow.roll_number || "");
+
+      if (
+        studentId &&
+        actualRoll.trim().toLowerCase() === requestedRoll.trim().toLowerCase()
+      ) {
+        const [detailRows, summaryRows] = await Promise.all([
+          query<{
+            exam_name: string;
+            subject: string;
+            marks_obtained: number | string;
+            max_marks: number | string;
+            remarks: string | null;
+          }>(
+            `SELECT exam_name, subject, marks_obtained, max_marks, remarks
+             FROM student_results
+             WHERE student_id = ?
+             ORDER BY created_at ASC`,
+            [studentId]
+          ),
+          query<{
+            total_obtained: number | string | null;
+            total_max: number | string | null;
+            percentage: number | string | null;
+            result_status: string | null;
+          }>(
+            `SELECT total_obtained, total_max, percentage, result_status
+             FROM student_final_assessment_summary
+             WHERE student_id = ?
+             LIMIT 1`,
+            [studentId]
+          )
+        ]);
+
+        const summary = summaryRows[0];
+        const status = String(summary?.result_status || "").trim().toUpperCase();
+
+        const blockedStatuses = [
+          "NO MARKS",
+          "FAIL",
+          "FAILED",
+          "INCOMPLETE",
+          "PENDING",
+          "WITHHELD",
+          "NOT ELIGIBLE"
+        ];
+
+        const validSummary = Boolean(
+          summary &&
+          Number(summary.total_max || 0) > 0 &&
+          !blockedStatuses.includes(status)
+        );
+
+        // When a summary exists, its status is authoritative.
+        const hasVerificationResults = summary
+          ? validSummary
+          : detailRows.length > 0;
+
+        const resultRecords = detailRows.map((r) => ({
+          exam_name: r.exam_name,
+          subject: r.subject,
+          marks_obtained: Number(r.marks_obtained),
+          max_marks: Number(r.max_marks),
+          remarks: r.remarks || ""
+        }));
+
+        // Use aggregate marks only when subject-wise marks are unavailable.
+        if (resultRecords.length === 0 && validSummary && summary) {
+          resultRecords.push({
+            exam_name: "Final Assessment",
+            subject: "Overall Result",
+            marks_obtained: Number(summary.total_obtained || 0),
+            max_marks: Number(summary.total_max || 0),
+            remarks: status
+          });
+        }
+
+                // SKYLINE_VERIFY_REAL_PHOTO
+        const photoRows = await query<{ photo_base64: string | null }>(
+          "SELECT photo_base64 FROM students WHERE id = ? LIMIT 1",
+          [studentId]
+        );
+
+        const realPhoto = photoRows[0]?.photo_base64 || null;
+
+        responseData = [{
+          ...studentRow,
+          photo_base64: realPhoto,
+          verification_results: resultRecords,
+          verification_has_results: hasVerificationResults
+        }];
+      }
+    }
+
+    return NextResponse.json({ data: responseData });
   } catch (error) {
     console.error(`Database GET error for ${table}:`, error);
 

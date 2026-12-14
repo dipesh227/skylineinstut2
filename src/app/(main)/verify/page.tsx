@@ -6,6 +6,7 @@ import { useSearchParams } from "next/navigation";
 import { createClient } from "@/utils/supabase/client";
 import { Award, Search, ArrowRight, CheckCircle, AlertTriangle, Download } from "lucide-react";
 import type { Student, SiteSettings } from "@/types";
+import { normalizeImageSrc } from "@/lib/image-utils";
 import { DegreeCertificate } from "@/components/DegreeCertificate";
 import { downloadCertificatePdf } from "@/lib/pdf";
 
@@ -29,57 +30,80 @@ export default function VerifyPage() {
     if (initialRoll) handleVerify(initialRoll);
   }, []);
 
+  // SKYLINE_VERIFY_RESULTS_INTEGRATION
   const handleVerify = async (roll: string = rollNumber) => {
-    if (!roll.trim()) return;
+    const cleanRoll = roll.trim();
+    if (!cleanRoll) return;
+
     setLoading(true);
     setSearched(true);
+    setStudent(null);
+    setHasResults(false);
+    setQrCodeBase64("");
 
-    // Fetch student
-    const { data, error } = await supabase
-      .from("students")
-      .select("*")
-      .ilike("roll_number", roll.trim())
-      .single();
-
-    if (data) {
-      // Fetch results for this student
-      const { data: results } = await supabase
-        .from("student_results")
+    try {
+      const { data, error } = await supabase
+        .from("students")
         .select("*")
-        .eq("student_id", data.id);
+        .ilike("roll_number", cleanRoll)
+        .single();
+
+      if (error || !data) {
+        setStudent(null);
+        setHasResults(false);
+        return;
+      }
+
+      const studentData = data as Student & {
+        verification_results?: Student["results_records"];
+        verification_has_results?: boolean;
+      };
+
+      const resultRecords = Array.isArray(studentData.verification_results)
+        ? studentData.verification_results
+        : [];
+
+      const verifiedHasResults =
+        studentData.verification_has_results === true;
 
       const fullStudent: Student = {
-        ...data,
-        results_records: results?.map(r => ({
-          exam_name: r.exam_name,
-          subject: r.subject,
-          marks_obtained: r.marks_obtained,
-          max_marks: r.max_marks,
-          remarks: r.remarks,
-        })) || [],
+        ...studentData,
+        photo_base64: normalizeImageSrc(studentData.photo_base64),
+        results_records: resultRecords,
         attendance_records: [],
-        fee_ledgers: [],
+        fee_ledgers: []
       };
 
       setStudent(fullStudent);
-      // Fix: ensure a boolean value is passed
-      setHasResults(Boolean(results && results.length > 0));
+      setHasResults(verifiedHasResults);
 
-      if (results && results.length > 0) {
-        // Generate QR code only if results exist
-        const verificationUrl = `${window.location.origin}/verify?roll=${encodeURIComponent(data.roll_number)}`;
-        const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=250x250&data=${encodeURIComponent(verificationUrl)}`;
-        const res = await fetch(qrUrl);
-        const blob = await res.blob();
-        const reader = new FileReader();
-        reader.onloadend = () => setQrCodeBase64(reader.result as string);
-        reader.readAsDataURL(blob);
+      if (verifiedHasResults) {
+        const verificationUrl =
+          `${window.location.origin}/verify?roll=${encodeURIComponent(studentData.roll_number)}`;
+
+        const qrUrl =
+          `https://api.qrserver.com/v1/create-qr-code/?size=250x250&data=${encodeURIComponent(verificationUrl)}`;
+
+        const qrResponse = await fetch(qrUrl);
+
+        if (qrResponse.ok) {
+          const blob = await qrResponse.blob();
+          const reader = new FileReader();
+
+          reader.onloadend = () => {
+            setQrCodeBase64(reader.result as string);
+          };
+
+          reader.readAsDataURL(blob);
+        }
       }
-    } else {
+    } catch (error) {
+      console.error("[VERIFY_PAGE] Verification failed:", error);
       setStudent(null);
       setHasResults(false);
+    } finally {
+      setLoading(false);
     }
-    setLoading(false);
   };
 
   return (
