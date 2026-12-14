@@ -3,7 +3,6 @@
 export const dynamic = 'force-dynamic';
 import { useState, useEffect } from "react";
 import { useSearchParams } from "next/navigation";
-import { createClient } from "@/utils/supabase/client";
 import { Award, Search, ArrowRight, CheckCircle, AlertTriangle, Download } from "lucide-react";
 import type { Student, SiteSettings } from "@/types";
 import { normalizeImageSrc } from "@/lib/image-utils";
@@ -13,7 +12,6 @@ import { downloadCertificatePdf } from "@/lib/pdf";
 export default function VerifyPage() {
   const searchParams = useSearchParams();
   const initialRoll = searchParams.get("roll") || "";
-  const supabase = createClient();
   const [rollNumber, setRollNumber] = useState(initialRoll);
   const [student, setStudent] = useState<Student | null>(null);
   const [settings, setSettings] = useState<SiteSettings | null>(null);
@@ -39,13 +37,16 @@ export default function VerifyPage() {
     setQrCodeBase64("");
 
     try {
-      const { data, error } = await supabase
-        .from("students")
-        .select("*")
-        .ilike("roll_number", cleanRoll)
-        .single();
+      const response = await fetch("/api/student/verify", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ roll_number: cleanRoll }),
+        cache: "no-store",
+      });
+      const payload = await response.json().catch(() => null);
+      const data = payload?.data;
 
-      if (error || !data) {
+      if (!response.ok || !data) {
         setStudent(null);
         setHasResults(false);
         return;
