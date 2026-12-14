@@ -350,11 +350,18 @@ export function downloadResultsPdf(
       grandMax += sub.max;
     }),
   );
-  const percentage =
+  const calculatedPercentage =
     grandMax > 0 ? Math.min(100, Math.max(0, (grandObt / grandMax) * 100)) : 0;
+  const summaryOnly = Boolean(student.results_records?.some((record) => record.is_summary));
+  const storedPercentage = Number(student.final_assessment_summary?.percentage);
+  const percentage =
+    summaryOnly && Number.isFinite(storedPercentage)
+      ? Math.min(100, Math.max(0, storedPercentage))
+      : calculatedPercentage;
   const grade = getGrade(percentage);
   const classification = getClassification(percentage);
-  const status = getResultStatus(percentage);
+  const storedStatus = String(student.final_assessment_summary?.result_status ?? "").trim();
+  const status = summaryOnly && storedStatus ? storedStatus.toUpperCase() : getResultStatus(percentage);
 
   drawPremiumFrame(doc);
 
