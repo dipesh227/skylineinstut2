@@ -1,4 +1,4 @@
-type Filter = { col: string; op: string; val: unknown };
+﻿type Filter = { col: string; op: string; val: unknown };
 type Result = { data: any; error: { message: string; code?: string } | null };
 
 async function apiFetch(path: string, init?: RequestInit): Promise<Response> {
@@ -129,7 +129,12 @@ class ClientQueryBuilder {
     }
   }
 
-  then(f?: any, r?: any): Promise<any> { return this.exec().then(f, r); }
+  then<TResult1 = Result, TResult2 = never>(
+    onfulfilled?: ((value: Result) => TResult1 | PromiseLike<TResult1>) | null,
+    onrejected?: ((reason: any) => TResult2 | PromiseLike<TResult2>) | null
+  ): Promise<TResult1 | TResult2> {
+    return this.exec().then(onfulfilled, onrejected);
+  }
 }
 
 const noopAuth = {

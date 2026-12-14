@@ -1,11 +1,12 @@
-"use client";
+﻿"use client";
 
 import Image from "next/image";
 import { useState } from "react";
 import { normalizeImageSrc } from "@/lib/image-utils";
 
 interface SafeImageProps {
-  src: string | null | undefined;
+  src?: string | null;
+  base64?: string | null;
   alt: string;
   width?: number;
   height?: number;
@@ -21,6 +22,7 @@ interface SafeImageProps {
 
 export default function SafeImage({
   src,
+  base64,
   alt,
   width,
   height,
@@ -33,10 +35,9 @@ export default function SafeImage({
   objectFit = "cover",
   fallbackText = "No image",
 }: SafeImageProps) {
-  const normalized = normalizeImageSrc(src);
+  const normalized = normalizeImageSrc(src || base64);
   const [errored, setErrored] = useState(false);
 
-  // ── Empty state ──
   if (!normalized || errored) {
     const emptyStyle: React.CSSProperties = fill
       ? { position: "absolute", inset: 0, ...style }
@@ -56,11 +57,22 @@ export default function SafeImage({
   const isDataUri = normalized.startsWith("data:");
   const isExternal = /^https?:\/\//i.test(normalized);
 
-  // ── Base64 → plain <img> (next/image unreliable with data URIs) ──
   if (isDataUri) {
     const imgStyle: React.CSSProperties = fill
-      ? { position: "absolute", inset: 0, width: "100%", height: "100%", objectFit, ...style }
-      : { width: width ?? "auto", height: height ?? "auto", objectFit, ...style };
+      ? {
+          position: "absolute",
+          inset: 0,
+          width: "100%",
+          height: "100%",
+          objectFit,
+          ...style,
+        }
+      : {
+          width: width ?? "auto",
+          height: height ?? "auto",
+          objectFit,
+          ...style,
+        };
 
     return (
       // eslint-disable-next-line @next/next/no-img-element
@@ -78,7 +90,6 @@ export default function SafeImage({
     );
   }
 
-  // ── URL / local path → next/image with optimization ──
   const nextProps: any = {
     src: normalized,
     alt,
@@ -88,8 +99,6 @@ export default function SafeImage({
     quality,
     sizes,
     onError: () => setErrored(true),
-    // External URLs → skip optimization (Google pics, etc.)
-    // Local /public images → full next/image optimization
     unoptimized: isExternal,
   };
 

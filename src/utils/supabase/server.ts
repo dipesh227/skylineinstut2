@@ -1,4 +1,4 @@
-import "server-only";
+﻿import "server-only";
 import { query, execute } from "@/lib/db";
 
 type Filter = { col: string; op: string; val: unknown };
@@ -171,7 +171,12 @@ class ServerQueryBuilder {
     }
   }
 
-  then(f?: any, r?: any): Promise<any> { return this.exec().then(f, r); }
+  then<TResult1 = Result, TResult2 = never>(
+    onfulfilled?: ((value: Result) => TResult1 | PromiseLike<TResult1>) | null,
+    onrejected?: ((reason: any) => TResult2 | PromiseLike<TResult2>) | null
+  ): Promise<TResult1 | TResult2> {
+    return this.exec().then(onfulfilled, onrejected);
+  }
 }
 
 const noopAuth = {

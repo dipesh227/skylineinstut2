@@ -1,15 +1,21 @@
-import { SignJWT, jwtVerify, type JWTPayload } from "jose";
+﻿import { SignJWT, jwtVerify, type JWTPayload } from "jose";
 import { cookies } from "next/headers";
+
+export type StaffRole = "master_admin" | "hod" | "teacher";
 
 const SECRET = new TextEncoder().encode(
   process.env.JWT_SECRET || "fallback-secret-change-me-32-chars-min"
 );
+
 export const COOKIE_NAME = "skyline_session";
 
 export interface SessionPayload extends JWTPayload {
-  userId: number;
+  userId: string | number;
   email: string;
-  role: "admin" | "student";
+  role: "admin" | "student" | "staff";
+  staffRole?: StaffRole;
+  branchId?: string | null;
+  sectionId?: string | null;
 }
 
 export async function signToken(

@@ -1,7 +1,7 @@
-import React from 'react';
+﻿import React from 'react';
 import { Mail, Instagram, Linkedin, Facebook, Users2, GraduationCap } from 'lucide-react';
 import type { TeamMember } from '@/types';
-import { SafeImage } from '@/components/SafeImage';
+import SafeImage from '@/components/SafeImage';
 
 interface TeamViewProps { team: TeamMember[]; }
 
