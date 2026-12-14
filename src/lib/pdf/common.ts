@@ -47,10 +47,40 @@ export function drawAvatarPlaceholder(doc: jsPDF, x: number, y: number, w: numbe
   doc.restoreGraphicsState();
 }
 
-// Helper to safely add an image (base64 or url)
-export function addImageSafe(doc: jsPDF, image: string | null | undefined, x: number, y: number, w: number, h: number, format: string = 'PNG') {
-  if (image) {
-    try { doc.addImage(image, format, x, y, w, h); return true; } catch (e) { console.warn('Image load failed', e); }
+// Detect the stored image format. Student photos are currently PNG data URLs,
+// so do not let a caller's legacy "JPEG" hint override the actual image type.
+function detectImageFormat(image: string, fallback: string): string {
+  const value = image.trim();
+  const dataUrl = value.match(/^data:image\/(png|jpe?g|webp);base64,/i);
+  if (dataUrl) {
+    const mime = dataUrl[1].toLowerCase();
+    return mime === "jpg" ? "JPEG" : mime.toUpperCase();
   }
-  return false;
+  if (value.startsWith("iVBORw0KGgo")) return "PNG";
+  if (value.startsWith("/9j/")) return "JPEG";
+  if (value.startsWith("UklGR")) return "WEBP";
+  return fallback.toUpperCase();
+}
+
+// Helper to safely add an image (base64 data URL or URL).
+export function addImageSafe(
+  doc: jsPDF,
+  image: string | null | undefined,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  format: string = "PNG"
+): boolean {
+  const value = typeof image === "string" ? image.trim() : "";
+  if (!value) return false;
+
+  const detectedFormat = detectImageFormat(value, format);
+  try {
+    doc.addImage(value, detectedFormat, x, y, w, h);
+    return true;
+  } catch (error) {
+    console.warn("Image load failed", error);
+    return false;
+  }
 }
